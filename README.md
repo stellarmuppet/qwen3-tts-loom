@@ -176,6 +176,125 @@ V1 reference-oracle scripts: `test/oracle_v1.py` (development-only upstream
 oracle environment) plus the per-stage measurements recorded in
 [`docs/porting-notes.md`](docs/porting-notes.md).
 
+## Benchmarks
+
+These are informal client-side sanity numbers from the development workstation
+**as-is** — the headless compute AMD Radeon Pro W7900 (`amdgpu://1`) running
+under a self-imposed **204 W board power cap** (intentional, for stability
+under sustained load). They are not a claim about what an uncapped card or a
+different host can do.
+
+### Test workstation
+
+- **CPU:** AMD Ryzen Threadripper 3970X (32 cores / 64 threads, single socket)
+- **Motherboard:** Gigabyte TRX40 AORUS MASTER (BIOS F7, 2022-09-07)
+- **RAM:** 128 GiB DDR4 (8 × 16 GiB dual-rank DIMMs, 2133 MT/s)
+- **GPUs:** 2 × AMD Radeon Pro W7900, 48 GB GDDR6 each; `0000:4c:00.0`
+  (`amdgpu://1`) is the headless compute card, `0000:23:00.0` is the display
+  card
+- **OS:** Fedora Linux 45 (KDE Plasma), kernel `7.3.9-300.fc45.x86_64`
+- **GPU runtime config:** 204 W board-power cap per card, runtime PM disabled;
+  weights served from the verified local checkpoint copy
+- **Toolchain:** `stellarmuppet/hrx-system` `main` @ `ad1e21cf40`, staged
+  tools in `/home/stella/workspace/venvs/hrx-serve/bin`; package commit
+  `7e5977c` (post optimization pass 3); native BF16 talker/predictor and
+  native F32 speech-tokenizer decoder (no quantization)
+
+### Serving latency and RTF
+
+Measured with `test/bench_tts.py --preset custom --warm-repeats 5 --cold`
+(short/medium) and `--cases long --warm-repeats 1 --cold` (long), with the
+server running
+
+```sh
+loom-serve --device=amdgpu://1 --pool_backing=elastic --memory_bytes=10gib \
+  --workers=8 --model=model.json --preset=custom --listen=127.0.0.1:18080
+```
+
+at concurrency 1. `cold` is the first request on a fresh model (includes
+weight activation); `warm` is measured over 5 repeats on short/medium (1
+repeat on long). TTFA is client wall time from request start to the first
+audio chunk (8 tokenizer frames = 0.64 s of audio); subsequent chunks are 16
+frames = 1.28 s. RTF = total wall time / output audio duration. Inputs are the
+fixed lines in `test/bench_tts.py` (short: 11-word dry sarcastic quip, Ryan;
+medium: 21-word playful banter, Serena; long: 42-word dry conversational
+reply, Ryan; seed 0). The long-run steady chunk interval is ~0.65–0.69 s per
+1.28 s chunk (final partial chunk 0.51 s).
+
+| Case | Audio | Cold TTFA | Warm TTFA p50 / p95 | Cold total | Warm total p50 | Warm RTF p50 | Baseline RTF p50 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| short | 5.28 s | 279.0 ms | 288.7 / 289.5 ms | 2.75 s | 2.77 s | **0.525** | 1.383 |
+| medium | 8.08 s | 291.1 ms | 290.9 / 292.1 ms | 4.28 s | 4.28 s | **0.529** | 1.789 |
+| long | 21.92 s | 294.7 ms | 298.5 / 298.5 ms | 12.07 s | 12.07 s | **0.551** | 2.388 |
+
+TTFA meets the hub's ≤500 ms p50 / ≤900 ms p95 budget on all three inputs.
+The optimization passes (compact streaming decoder context, codec/talker
+fusions, and tiled F32 conv/linear kernels) improved RTF from
+1.383/1.789/2.388 to 0.525/0.529/0.551 while keeping bit-exact PCM (28/28 V3
+WAVs) and reducing TTFA by ~70–74 ms from the pass-2 state. Pooled primary
+parameters reserve/commit `4,289,605,632` B (~4.0 GiB) for the 1.7B
+CustomVoice card; the decoder's three compact scratch banks are ~57.5 MB
+total.
+
+### CPU reference
+
+CPU serving uses
+`loom-serve --device=task --pool_backing=fixed --workers=8 --model=model.json
+--preset=custom`; it is correctness/reference-oriented, not real-time, and
+keeps the portable scalar fallback for the tiled kernels (the tiled wave32
+path is gated on `lanes == 32`). Bit-exact CPU spot checks after pass 3:
+`quip_08` 59.27 s for 3.92 s audio (**RTF 15.12**) and `zh_02` 55.07 s for
+3.52 s audio (**RTF 15.65**); the pre-optimization V3 CPU subset was RTF
+20.13–26.44. CPU compile/unit tests pass (`x86:avx2`); `x86:scalar` is
+blocked by the accepted `LOWERING/034` target math-policy gap.
+
+### Isolated kernel benchmarks
+
+Idle-GPU `dispatch_complete` numbers from `test/run_loom_bench.py
+--measure=dispatch_complete --batch-size=32 --max-batches=50` (median of the
+per-operation host completion time; 16/16 correctness checks passed, 0 spills,
+0 warnings; `scratch/bench_kernels_opt3_e.json`):
+
+| Kernel | Workload | p50 | p90 | VGPR / SGPR | Code | Occupancy |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `qwen_tts_dec_rmsnorm` | 768 tokens × 2048 | 8.0 µs | 10.5 µs | 39 / 28 | 1904 B | 100% |
+| `qwen_tts_lin_q` | 768 × 2048→2048 | 373.3 µs | 377.0 µs | 72 / 34 | 5112 B | 75% |
+| `qwen_tts_lin_gate` | 768 × 2048→6144 | 834.8 µs | 843.1 µs | 72 / 36 | 5180 B | 75% |
+| `qwen_tts_lin_down` | 768 × 6144→2048 residual | 1140.2 µs | 1162.9 µs | 72 / 38 | 6628 B | 75% |
+| `qwen_tts_lin_codec_head` | 1 × 2048→3072 | 8.6 µs | 9.9 µs | 72 / 36 | 5180 B | 75% |
+| `tts_codec_q` | 88 × 512→1024 F32 tiled4 | 27.7 µs | 28.5 µs | 40 / 26 | 1112 B | 100% |
+| `tts_codec_swiglu` | 88 × 1024 F32 | 2.3 µs | 2.4 µs | 10 / 16 | 256 B | 100% |
+| `tts_codec_layernorm` | 104 × 1024 F32 (compact 26×4) | 14.6 µs | 14.7 µs | 9 / 16 | 476 B | 100% |
+| `tts_codec_in_proj` | 88 × 1024→512 F32 tiled4 | 26.3 µs | 27.4 µs | 40 / 28 | 1092 B | 100% |
+| `tts_codec_b1_r_d1_c1_snake` | 832 × 768 conv7+Snake F32 tiled | 3293.7 µs | 3314.0 µs | 20 / 38 | 2312 B | 43% |
+| `tts_codec_b1_r_c2_add` | 832 × 768 conv1+resadd F32 tiled | 984.5 µs | 992.3 µs | 20 / 28 | 1232 B | 68% |
+| `tts_codec_b2_r_d1_c1_snake` | 4160 × 384 conv7+Snake F32 tiled | 3610.2 µs | 3619.7 µs | 20 / 38 | 2312 B | 43% |
+| `qwen_tts_lin_talker_gateup` | 1 × 2048→2×6144 BF16 fused | 27.2 µs | 28.6 µs | 27 / 24 | 1124 B | 100% |
+| `tts_codec_cn_pw1` | 104 × 1024→4096 F32 tiled4 | 320.2 µs | 352.2 µs | 44 / 28 | 2008 B | 100% |
+| `tts_codec_cn_pw2_add` | 104 × 4096→1024 add F32 tiled4 | 259.8 µs | 285.4 µs | 40 / 32 | 1300 B | 100% |
+| `tts_codec_b4_r_c2_add` | 49920 × 96 conv1+resadd F32 tiled | 964.1 µs | 982.0 µs | 20 / 28 | 1184 B | 68% |
+
+These are single-dispatch microbenchmarks, not serving numbers. Weights and
+input tiles are cache-resident in the repeated-dispatch benchmark, whereas
+serving reads per-layer weights from HBM. The tiled F32 kernels gave 2.8–7.7×
+isolated speedups over the scalar versions while preserving exact PCM; Conv7
+occupancy is LDS-limited at 43% (4.4 KB LDS/workgroup), leaving optional
+second-pass tile/register-blocking headroom. Talker/predictor projections
+remain launch-light in isolation.
+
+**Caveats:** the serving set is three fixed lines at seed 0, not a broad
+corpus; cold numbers are a single fresh-model request; long uses one warm
+repeat. TTFA measures time to the first 0.64 s audio block, not full synthesis
+time. The F32 decoder preserves native checkpoint precision and bit-exact
+output relative to the pre-optimization port (76.01 dB SNR against the native
+F32 reference oracle in V1); no quantization is used. V3 ASR loop-back and V4
+human listening are separate from these performance numbers; the 35-clip
+blind bake-off packet and notes are in `scratch/bakeoff/`. The 0.6B variants
+are archived but not implemented, and no Vulkan path is claimed for this
+package. Numbers are from the specific host and 204 W GPU cap above; expect
+different absolute latencies on other hardware, and CPU timings use the
+portable scalar fallback.
+
 ## Status and known limits
 
 Validation evidence (V1–V5) is recorded in
@@ -211,6 +330,14 @@ baseline 20–26). Known limits:
 - **Human bake-off (V4):** the packet and notes template are generated for
   lead/human listening; the porting agent does not self-certify voice quality.
   Pocket TTS remains the bring-up baseline until the human chooses.
+
+## Generated with
+
+The port, optimization passes, validation runs, benchmarks, and documentation
+for this session were generated with **DeepSeek V4.1 Flash 1214**
+(`deepseek/deepseek-v4.1-flash-1214`) through
+[OpenRouter](https://openrouter.ai/). For the record, the OpenRouter dashboard
+reports the token cost of this session as **$1.33**.
 
 ## Attribution and license
 
