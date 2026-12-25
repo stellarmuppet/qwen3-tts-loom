@@ -180,15 +180,16 @@ oracle environment) plus the per-stage measurements recorded in
 
 Validation evidence (V1–V5) is recorded in
 [`docs/porting-notes.md`](docs/porting-notes.md). Summary: V1 tokenizer exact,
-codec 76.01 dB SNR, Base x-vector corr 0.999998; V2 compile 269/269 reports
-PASS, isolated kernel bench 9/9, CPU+GPU unit/sanitizer 4/4, smoke+boundary
-all variants, materialized `loom-fetch` card serves; V3 GPU 28-case ASR
-loop-back clean WER 0.0, stressed
-0.0106, Chinese CER 0.0, numbers/names review set 0.2281 (documented BF16
-near-tie/pronunciation lines), CPU subset 4/4 normalized transcript parity at
-WER 0.0; V4 35-clip blind packet generated including Pocket TTS baseline;
-V5 GPU TTFA p50 372–392 ms, RTF 1.38/1.79/2.39 (short/medium/long; codec
-left-context recompute is not yet real-time), CPU RTF 20–26. Known limits:
+codec 76.01 dB SNR, Base x-vector corr 0.999998; V2 compile 271/271 reports
+PASS (132 kernel roots), isolated kernel bench 9/9, CPU+GPU unit/sanitizer 4/4,
+smoke+boundary all variants, materialized `loom-fetch` card serves; V3 GPU
+28-case ASR loop-back clean WER 0.0, stressed 0.0106, Chinese CER 0.0,
+numbers/names review set 0.2281 (documented BF16 near-tie/pronunciation lines),
+CPU subset 4/4 normalized transcript parity at WER 0.0; V4 35-clip blind packet
+generated including Pocket TTS baseline; V5 GPU TTFA p50 375–388 ms, RTF
+0.812/0.828/0.866 short/medium/long after optimization pass 1 (`sw-tts-nlt.2.1`
+compact decoder context; baseline 1.383/1.789/2.388; bit-exact PCM), CPU RTF
+15–16 after pass 1 (baseline 20–26). Known limits:
 
 - **Base ICL / reference transcript:** speech ABI 2 voice upload supplies only
   audio; Base therefore runs `x_vector_only_mode` (speaker embedding only, no

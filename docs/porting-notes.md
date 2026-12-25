@@ -161,6 +161,22 @@ statistics are F32; no quantization was introduced.
   capacity 16 + 30,720×4 = 122,896 bytes. Output is clamped to `[-1, 1]`,
   converted to s16le PCM by the service with a -1 dBFS peak target; observed
   peaks are well below clipping.
+- **Compact streaming decoder (`sw-tts-nlt.2.1`):** the quantizer, pre-conv and
+  8-layer sliding-window pre-transformer still run on the full streaming window
+  (`new + 72` context, up to 88 frames). After `out_proj` a slice kernel copies
+  the last `kDecodeCompactContext=10` context latent frames plus the new frames
+  (max `kDecodeCompactMax=26`) into a compact buffer; the entire upsampled
+  decoder sub-stack (up0/up1 + ConvNeXt, dec0, four residual Snake blocks,
+  readout) then runs only on that compact window, and readout skips the 10
+  context frames. Ten latent frames exactly covers the causal receptive field
+  from pre-transformer output to PCM: ConvNeXt depthwise k7 at 2x (3 frames)
+  and 4x (1.5), dec0 k7 at 4x (1.5), block1 residual chain
+  `6*(1+3+9)=78` tokens at 32x (2.4375), block2/3/4 chains/taps (~0.69), and
+  readout k7 (~0.003), total ~9.38 frames rounded up to 10. The compact
+  window sums drop from 194/373/1338 to 104/159/442 window-frames for
+  short/medium/long; the three decoder scratch banks shrink from ~195 MB to
+  ~57.5 MB. PCM output is bit-exact with the prior full-window decode (28/28
+  V3 WAVs, 6/6 spot checks, and CPU spot checks identical).
 - Decoder validation against the native F32 checkpoint decoder
   (`Qwen3TTSTokenizer.from_pretrained`, default dtype) on the first 8 oracle
   codec frames (15,360 samples): SNR **76.01 dB**, Pearson correlation
@@ -336,8 +352,9 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
 
 - **Compile reports:** `test/run_compile_reports.py` imported
   `commands.cxx`, `prepare.cxx`, `control.cxx`, `config.cxx` and compiled all
-  **131 kernel roots × 2 targets (x86:avx2 + amdgpu:gfx11-generic) + 7 control
-  roots on vm:core = 269/269 reports PASS, 0 warnings / 0 errors**.
+  **132 kernel roots × 2 targets (x86:avx2 + amdgpu:gfx11-generic) + 7 control
+  roots on vm:core = 271/271 reports PASS, 0 warnings / 0 errors** (includes
+  the `tts_codec_slice_rows` compact-decoder copy kernel).
   `x86:scalar` fails with the documented LOWERING/034 gap (example:
   `qwen_tts_dec_rmsnorm` `legalize-math requires a target math policy for
   x86.scalar.core before legalizing vector.mulf`), the same accepted exception
@@ -423,6 +440,14 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   pinned weights/tokenizer shared) with estimated memory 4.2 GiB; serving
   verified below.
 
+- **Optimization pass 1 re-validation (`sw-tts-nlt.2.1`):** compile reports
+  **271/271 PASS** both targets; unit tests CPU 4/4 + GPU 4/4, GPU
+  `--sanitizer=access` 4/4; GPU smoke re-run PASS for CustomVoice (incl.
+  Chinese `vivian-zh`, deterministic seeded PCM), VoiceDesign and Base;
+  GPU CustomVoice boundary re-run PASS including near-cap 40.0 s reply and
+  mid-stream disconnect/recovery; CPU `x86:avx2` compile/unit pass and
+  bit-exact runtime spot checks (`quip_08`, `zh_02`).
+
 ### V3 — ASR loop-back
 
 - **Setup:** `test/tts_cases.json` v1, 28 cases: 8 companion quips
@@ -484,6 +509,14 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   interactive target. Same-seed repeats remain bit-identical within each
   target; cross-target float ordering can change duration/decoding slightly
   (e.g., `quip_08` 3.36 s GPU vs 3.92 s CPU) while normalized text is equal.
+
+- **Optimization pass 1 re-run (`scratch/asr-opt1/asr_opt1.json`, tag `opt1`):**
+  full 28-case GPU ASR loop-back after the compact decoder change produces
+  **28/28 bit-exact identical PCM WAVs** to the baseline run and the same
+  normalized results/gates: clean WER 0.0000, stressed 0.0106, Chinese CER
+  0.0000, numbers/names review set 0.2281, all WER 0.0431; zero empty
+  transcripts, zero repeat loops, zero truncation failures. CPU spot checks
+  `quip_08` and `zh_02` are also bit-exact vs the baseline CPU WAVs.
 
 ### V4 — human listening / voice bake-off
 
@@ -548,8 +581,9 @@ the 1.7B CustomVoice card at steady state (weights are ~4.52 GB on disk).
   medium inputs, while steady-state decode chunks currently accumulate longer
   wall intervals as the 72-frame left-context decode window grows (long RTF is
   recorded below). This is truthful streaming behavior: first audio is
-  delivered early, but total synthesis is not yet real-time on the unoptimized
-  codec-decoder recompute path.
+  delivered early; before optimization pass 1 total synthesis was not real-time
+  on the unoptimized codec-decoder recompute path (pass 1 below brings RTF
+  below 1 with bit-exact PCM).
 - Cancellation: mid-stream disconnect after 323–328 ms (after 32 bytes read)
   recovers server health and subsequent synthesis in GPU boundary tests (all
   variants); the accepted batch retires and the row is reusable.
@@ -561,9 +595,38 @@ the 1.7B CustomVoice card at steady state (weights are ~4.52 GB on disk).
   The 18-chunk long run had the same 8/16-frame geometry (0.64 s then 1.28 s
   blocks, 0.8 s tail); chunk arrival intervals grew from ~1.03 s to ~3.48 s
   as the 72-frame codec left-context decode window grew.
-- **CPU RTF (x86:avx2 task, fixed pool):** measured from the V3 CPU subset
-  above at **20.13–26.44** (mean 23.57) for 2.24–4.00 s clips; CPU is
-  correctness/reference and not real-time. No CPU latency budget is claimed.
+
+#### Optimization pass 1 — compact streaming decoder (`sw-tts-nlt.2.1`)
+
+Re-measured 2026-12-25 on idle W7900 GPU 1 under `gpu-lock` (owner
+`tts-port1`, bead `sw-tts-nlt.2.1`, mode benchmark, 204 W cap, concurrency 1);
+same server/card/params, `--warm-repeats 5 --cold` for short/medium
+(`scratch/bench_gpu_opt1_sm.json`) and `--warm-repeats 1 --cold` for long
+(`scratch/bench_gpu_opt1_long.json`):
+
+| Case (CustomVoice, seed 0) | Audio | Cold TTFA | Warm TTFA p50 / p95 | Cold total | Warm total p50 | Warm RTF p50 | HTTP chunks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| short | 5.28 s | 363.8 ms | 375.3 / 379.0 ms | 4.24 s | 4.29 s | **0.812** | 5 |
+| medium | 8.08 s | 380.3 ms | 380.4 / 382.5 ms | 6.64 s | 6.69 s | **0.828** | 7 |
+| long | 21.92 s | 385.9 ms | 387.9 / 387.9 ms | 18.93 s | 18.98 s | **0.866** | 18 |
+
+- Wall-time speedups vs baseline: short 1.70x, medium 2.16x, long 2.76x;
+  RTF drops from 1.383/1.789/2.388 to **0.812/0.828/0.866** (all below real
+  time) with TTFA p50 still 375–388 ms (≤500 ms budget) and identical PCM.
+- Long chunk arrival intervals are now ~1.01–1.15 s for every steady 1.28 s
+  chunk (final 0.81 s), versus 1.03 → 3.48 s before; decoder big scratch banks
+  are ~57.5 MB instead of ~195 MB.
+- CPU spot check after pass 1 (`x86:avx2 task`, fixed pool): `quip_08`
+  bit-exact, 60.46 s for 3.92 s audio (**RTF 15.42** vs 24.80 baseline);
+  `zh_02` bit-exact, 56.58 s for 3.52 s audio (**RTF 16.08** vs 26.44).
+- Correctness/regression evidence for this pass: 28/28 V3 WAVs bit-exact,
+  compile 271/271 PASS, unit/sanitizer/smoke/boundary PASS (see V2/V3 updates).
+  Remaining follow-ups: pre-transformer still runs the full 72-context window
+  per chunk; fusion (`sw-tts-nlt.2.2`) and F32/single-token kernel work
+  (`sw-tts-nlt.2.3`) remain.
+- **CPU RTF baseline (pre-optimization):** V3 CPU subset was **20.13–26.44**
+  (mean 23.57) for 2.24–4.00 s clips; CPU is correctness/reference, not
+  real-time. No CPU latency budget is claimed.
 - **Memory:** steady-state pooled primary parameters on GPU reserve/commit
   **4,289,605,632 B (~4.0 GiB)** for CustomVoice 1.7B; card weights are
   ~4.52 GB on disk (`weights_bytes` in `model.json`).
@@ -579,8 +642,11 @@ the 1.7B CustomVoice card at steady state (weights are ~4.52 GB on disk).
   a follow-up).
 - **`x86:scalar`** compiler math-policy gap LOWERING/034 confirmed; `x86:avx2`
   is the supported CPU reference.
-- **Human listening** (V4) and final companion voice choice pending; Pocket
-  TTS bring-up remains fallback until the bake-off is rated.
+- **Human listening** (V4): lead reported no obvious output quality issues on
+  the 35-clip bake-off and considers it good enough for now; formal feature
+  ratings were skipped and a systematic review is deferred. Final companion
+  voice/settings choice remains lead/human; Pocket TTS bring-up remains
+  fallback until chosen.
 - **Long-context/streaming text:** v0 uses full-context non-streaming prompt
   assembly with hub phrase chunks; true text-token streaming / ABI 3 takes
   are future upstream work. Max prompt 768 tokens / context 1024 frames.

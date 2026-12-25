@@ -628,16 +628,29 @@ WorkValue speech_prepare_work_v2(Bytes model, Bytes state) {
   }
   if (phase == kPhaseDecode) {
     int stage = state_get(as_const(state), kStateStageDecode);
+    int dstart = state_get(as_const(state), kStateDecodeStart);
+    int dnew = state_get(as_const(state), kStateDecodeNew);
+    int ctx = state_get(as_const(state), kStateDecodeCtx);
+    int window = state_get(as_const(state), kStateDecodeWindow);
+    int new0 = dstart - ctx;
+    int keep = new0 > static_cast<int>(kDecodeCompactContext)
+                   ? static_cast<int>(kDecodeCompactContext)
+                   : new0;
+    check_valid(new0 >= 0 && dnew > 0 && ctx >= 0 &&
+                    window == new0 + dnew && new0 <= window,
+                loom::buffer::constant(
+                    "Qwen3-TTS decode window geometry is invalid"));
+    int slice = new0 - keep;
+    check_valid(slice >= 0 && keep + dnew <= kDecodeCompactMax,
+                loom::buffer::constant(
+                    "Qwen3-TTS compact decode slice is invalid"));
     put_i32(work, kWorkStage * 4, stage);
     put_i32(work, kWorkTalkerTokens * 4, 1);
-    put_i32(work, kWorkDecodeStart * 4,
-            state_get(as_const(state), kStateDecodeStart));
-    put_i32(work, kWorkDecodeNew * 4,
-            state_get(as_const(state), kStateDecodeNew));
-    put_i32(work, kWorkDecodeCtxStart * 4,
-            state_get(as_const(state), kStateDecodeCtx));
-    put_i32(work, kWorkDecodeWindow * 4,
-            state_get(as_const(state), kStateDecodeWindow));
+    put_i32(work, kWorkDecodeSlice * 4, slice);
+    put_i32(work, kWorkDecodeStart * 4, dstart);
+    put_i32(work, kWorkDecodeNew * 4, dnew);
+    put_i32(work, kWorkDecodeCtxStart * 4, ctx);
+    put_i32(work, kWorkDecodeWindow * 4, window);
     return {work, 1, static_cast<long long>(stage)};
   }
   check_valid(false,

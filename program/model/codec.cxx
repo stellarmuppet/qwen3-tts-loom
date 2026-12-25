@@ -17,6 +17,21 @@ static loom::kernel::configuration config_tts_codec() {
   return loom::index::cast(w);
 }
 
+// Compact window used after the pre-transformer: the quantizer, pre-conv and
+// pre-transformer still run on the full streaming context window, then the
+// upsampled decoder sub-stack runs only on the new frames plus the causal
+// receptive-field context (kDecodeCompactContext latent frames).
+[[loom::inline]] Index codec_decode_window(
+    loom::type::buffer<unsigned char> work) {
+  int w = work_word(work, kWorkDecodeWindow);
+  int slice = work_word(work, kWorkDecodeSlice);
+  loom::assume(loom::predicate::range(w, 1, kDecodeMaxWindow));
+  loom::assume(loom::predicate::range(slice, 0, kDecodeMaxWindow - 1));
+  int reduced = w - slice;
+  loom::assume(loom::predicate::range(reduced, 1, kDecodeCompactMax));
+  return loom::index::cast(reduced);
+}
+
 // --- F32 linear projections (tokens = window_frames * Scale) -------------
 
 template <loom::type::size_type RowsN, loom::type::size_type ColsN,
@@ -30,7 +45,8 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
   constexpr long long kRowsV = static_cast<long long>(RowsN);
   constexpr long long kColsV = static_cast<long long>(ColsN);
   constexpr long long kColsMax = kColsV - 4;
-  Index tokens = codec_window(work) * Index{Scale};
+  Index tokens = (Scale == 1 ? codec_window(work)
+                             : codec_decode_window(work)) * Index{Scale};
   loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
   auto iv = loom::buffer::view<loom::type::dynamic, ColsN>(
       input, loom::type::indices{tokens});
@@ -107,6 +123,40 @@ TTS_F32_LINEAR_KERNEL(tts_codec_cn2_pw2, 1024, 4096, 0, 2, true)
 // Quantizer residual projections (codebook dim 256 -> codebook dim 512).
 TTS_F32_LINEAR_KERNEL(tts_codec_rvq_first_proj, 512, 256, 0, 1, false)
 TTS_F32_LINEAR_KERNEL(tts_codec_rvq_rest_proj, 512, 256, 0, 1, false)
+
+// Copy the last (window - slice) rows of the pre-transformer output into a
+// compact buffer for the reduced-window decoder sub-stack.
+[[loom::kernel(config_tts_codec), loom::symbol("tts_codec_slice_rows")]]
+void tts_codec_slice_rows(loom::type::buffer<unsigned char> work,
+                          loom::type::buffer<const float> input,
+                          loom::type::buffer<float> output) {
+  int window_i = work_word(work, kWorkDecodeWindow);
+  int slice_i = work_word(work, kWorkDecodeSlice);
+  loom::assume(loom::predicate::range(window_i, 1, kDecodeMaxWindow));
+  loom::assume(loom::predicate::range(slice_i, 0, kDecodeMaxWindow - 1));
+  loom::assume(loom::predicate::lt(slice_i, window_i));
+  Index window = loom::index::cast(window_i);
+  Index slice = loom::index::cast(slice_i);
+  Index rows = window - slice;
+  loom::assume(loom::predicate::range(rows, 1, kDecodeCompactMax));
+  constexpr Index kCols = Index{kCodecLatentDim};
+  auto iv = loom::buffer::view<loom::type::dynamic, kCodecLatentDim>(
+      input, loom::type::indices{window});
+  auto ov = loom::buffer::view<loom::type::dynamic, kCodecLatentDim>(
+      output, loom::type::indices{rows});
+  Index total = rows * kCols;
+  Index i = grid_index();
+  Index stride = grid_stride();
+  for (; i < total; i = i + stride) {
+    loom::assume(loom::predicate::lt(i, total));
+    Index row = i / kCols;
+    Index col = i - row * kCols;
+    loom::assume(loom::predicate::lt(row, rows));
+    loom::assume(loom::predicate::range(col, 0, kCodecLatentDim - 1));
+    float v = loom::view::load(iv, slice + row, col);
+    loom::view::store(v, ov, row, col);
+  }
+}
 
 // --- F32 SwiGLU (codec transformer MLP) ---------------------------------
 
@@ -190,7 +240,7 @@ template <int Scale>
     loom::type::buffer<const float> weight,
     loom::type::buffer<const float> bias,
     loom::type::buffer<float> output) {
-  Index tokens = codec_window(work) * Index{Scale};
+  Index tokens = codec_decode_window(work) * Index{Scale};
   loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
   auto iv = loom::buffer::view<loom::type::dynamic, 1024>(
       input, loom::type::indices{tokens});
@@ -292,7 +342,7 @@ template <int Scale>
     loom::type::buffer<const float> branch,
     loom::type::buffer<const float> gamma,
     loom::type::buffer<float> output) {
-  Index tokens = codec_window(work) * Index{Scale};
+  Index tokens = codec_decode_window(work) * Index{Scale};
   loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
   auto rv = loom::buffer::view<loom::type::dynamic, 1024>(
       residual, loom::type::indices{tokens});
@@ -352,7 +402,8 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   constexpr long long kGV = static_cast<long long>(GroupsN);
   constexpr long long kCinLocal = kCinV / kGV;
   constexpr long long kPad = (kKV - 1) * kDV;
-  Index tokens = codec_window(work) * Index{Scale};
+  Index tokens = (Scale == 1 ? codec_window(work)
+                             : codec_decode_window(work)) * Index{Scale};
   loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
   auto iv = loom::buffer::view<loom::type::dynamic, CinN>(
       input, loom::type::indices{tokens});
@@ -448,7 +499,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   constexpr long long kCoutV = static_cast<long long>(CoutN);
   constexpr long long kKV = static_cast<long long>(KernelN);
   constexpr long long kSV = static_cast<long long>(StrideN);
-  Index in_tokens = codec_window(work) * Index{Scale};
+  Index in_tokens = codec_decode_window(work) * Index{Scale};
   Index out_tokens = in_tokens * Index{kSV};
   loom::assume(loom::predicate::range(in_tokens, 1, kDecodeMaxWindow * 1920));
   auto iv = loom::buffer::view<loom::type::dynamic, CinN>(
@@ -523,7 +574,7 @@ template <loom::type::size_type ChannelN, int Scale>
                                  loom::type::buffer<const float> alpha,
                                  loom::type::buffer<const float> beta,
                                  loom::type::buffer<float> output) {
-  Index tokens = codec_window(work) * Index{Scale};
+  Index tokens = codec_decode_window(work) * Index{Scale};
   constexpr long long kC = static_cast<long long>(ChannelN);
   loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
   auto iv = loom::buffer::view<loom::type::dynamic, ChannelN>(
@@ -573,7 +624,7 @@ template <loom::type::size_type ChannelN, int Scale>
     loom::type::buffer<const float> residual,
     loom::type::buffer<const float> branch,
     loom::type::buffer<float> output) {
-  Index tokens = codec_window(work) * Index{Scale};
+  Index tokens = codec_decode_window(work) * Index{Scale};
   constexpr long long kC = static_cast<long long>(ChannelN);
   loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
   auto rv = loom::buffer::view<loom::type::dynamic, ChannelN>(
@@ -942,14 +993,21 @@ void tts_codec_readout(loom::type::buffer<unsigned char> work,
   int new_frames_i = work_word(work, kWorkDecodeNew);
   int ctx_start_i = work_word(work, kWorkDecodeCtxStart);
   int window_i = work_word(work, kWorkDecodeWindow);
+  int slice_i = work_word(work, kWorkDecodeSlice);
   int start_i = work_word(work, kWorkDecodeStart);
   Index new_frames = loom::index::cast(new_frames_i);
-  Index ctx_start = loom::index::cast(ctx_start_i);
   Index window = loom::index::cast(window_i);
-  Index start = loom::index::cast(start_i);
+  Index slice = loom::index::cast(slice_i);
   loom::assume(loom::predicate::range(window, 1, kDecodeMaxWindow));
+  loom::assume(loom::predicate::range(slice, 0, kDecodeMaxWindow - 1));
   loom::assume(loom::predicate::range(new_frames, 1, kDecodeChunkFrames));
-  Index tokens = window * Index{kCodecSamplesPerFrame};
+  int new_start_i = start_i - ctx_start_i;
+  int skip_frames_i = new_start_i - slice_i;
+  loom::assume(loom::predicate::range(skip_frames_i, 0, kDecodeCompactMax - 1));
+  Index skip_frames = loom::index::cast(skip_frames_i);
+  Index tokens = codec_decode_window(work) * Index{kCodecSamplesPerFrame};
+  loom::assume(loom::predicate::range(tokens, 1,
+                                      kDecodeCompactMax * kCodecSamplesPerFrame));
   auto iv = loom::buffer::view<loom::type::dynamic, 96>(
       input, loom::type::indices{tokens});
   auto wv = loom::buffer::view<1, 96, 7>(conv_weight, {});
@@ -958,7 +1016,6 @@ void tts_codec_readout(loom::type::buffer<unsigned char> work,
   auto ov = loom::buffer::view<loom::type::dynamic>(
       loom::buffer::cast<float>(output), Offset{kOutputHeaderBytes},
       loom::type::indices{out_samples});
-  Index skip_frames = start - ctx_start;
   Index total = out_samples;
   Index i = grid_index();
   Index stride = grid_stride();

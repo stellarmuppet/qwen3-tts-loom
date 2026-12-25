@@ -194,7 +194,7 @@ enum WorkWord {
   kWorkTalkerTokens = 4,
   kWorkTalkerPosition = 5,
   kWorkFrame = 6,
-  kWorkFlags = 7,
+  kWorkDecodeSlice = 7,
   kWorkDecodeStart = 8,
   kWorkDecodeNew = 9,
   kWorkDecodeCtxStart = 10,
@@ -221,6 +221,14 @@ inline constexpr long long kDecodeFirstFrames = 8;
 inline constexpr long long kDecodeChunkFrames = 16;
 inline constexpr long long kDecodeLeftContext = 72;
 inline constexpr long long kDecodeMaxWindow = 88;
+// Compact latent context carried through the upsampled decoder sub-stack.
+// Covers the full causal receptive field from pre-transformer output to PCM:
+// ConvNeXt depthwise k7 at 2x (3 frames) and 4x (1.5), dec0 k7 at 4x (1.5),
+// residual block1 chain 6*(1+3+9)=78 tokens at 32x (2.4375), block2/3/4
+// chains/taps (~0.69), readout k7 (~0.003): total ~9.38 latent frames -> 10.
+inline constexpr long long kDecodeCompactContext = 10;
+inline constexpr long long kDecodeCompactMax =
+    kDecodeCompactContext + kDecodeChunkFrames;
 
 // --- Codec decoder geometry ---------------------------------------------
 

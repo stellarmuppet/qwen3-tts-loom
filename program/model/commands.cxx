@@ -766,7 +766,8 @@ void qwen_tts_decode(
   (void)requests;
   (void)conditioning;
   constexpr long long kW = kDecodeMaxWindow;
-  constexpr long long kT4 = kW * 4;
+  constexpr long long kC = kDecodeCompactMax;
+  constexpr long long kT4 = kC * 4;
   // Quantizer and transformer scratch.
   auto* acc_first_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
       Index{kW * 256});
@@ -825,7 +826,10 @@ void qwen_tts_decode(
   auto* tout_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
       Index{kW * 1024});
   auto t_out = loom::buffer::root(tout_storage);
-  // Upsample scratch.
+  auto* tout_red_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
+      Index{kC * 1024});
+  auto t_out_red = loom::buffer::root(tout_red_storage);
+  // Upsample scratch (compact decoder window only).
   auto* ur_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
       Index{kT4 * 1024});
   auto u_res = loom::buffer::root(ur_storage);
@@ -841,15 +845,15 @@ void qwen_tts_decode(
   auto* d0_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
       Index{kT4 * 1536});
   auto d0 = loom::buffer::root(d0_storage);
-  // Three reusable channel-last scratch banks for the decoder stack.
+  // Three reusable channel-last scratch banks for the compact decoder stack.
   auto* big_a_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
-      Index{kW * 1920 * 96});
+      Index{kC * 1920 * 96});
   auto big_a = loom::buffer::root(big_a_storage);
   auto* big_b_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
-      Index{kW * 1920 * 96});
+      Index{kC * 1920 * 96});
   auto big_b = loom::buffer::root(big_b_storage);
   auto* big_c_storage = loom::buffer::alloca<float, loom::memory_space::global, 256>(
-      Index{kW * 1920 * 96});
+      Index{kC * 1920 * 96});
   auto big_c = loom::buffer::root(big_c_storage);
 
   // --- Quantizer decode ---
@@ -986,13 +990,15 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_out_proj>(
       work, loom::buffer::cast<const float>(t_norm), loom::command::base(out_w),
       loom::command::base(out_b), t_out);
+  loom::kernel::launch<tts_codec_slice_rows>(
+      work, loom::buffer::cast<const float>(t_out), t_out_red);
 
   auto up0_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const float>(
       parameters, "decoder.upsample.0.0.conv.weight");
   auto up0_b = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.0.0.conv.bias");
   loom::kernel::launch<tts_codec_up0>(
-      work, loom::buffer::cast<const float>(t_out),
+      work, loom::buffer::cast<const float>(t_out_red),
       loom::command::base(up0_w), loom::command::base(up0_b), u_res);
   auto cn0_dw_w = loom::command::parameter<loom::type::shape<1024, 1, 7>, const float>(
       parameters, "decoder.upsample.0.1.dwconv.conv.weight");
