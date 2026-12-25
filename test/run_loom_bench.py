@@ -48,6 +48,10 @@ def main():
         f"--output={imported}",
     ], check=True, cwd=ROOT)
 
+    fixture_dir = out_dir / "fixtures"
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    for fixture in (ROOT / "test/loom/fixtures").glob("bench_work_*.npy"):
+        shutil.copy2(fixture, fixture_dir / fixture.name)
     body = (ROOT / "test/loom/bench_kernels.loom").read_text()
     merged = out_dir / "bench_merged.loom"
     merged.write_text(imported.read_text() + "\n" + body + "\n")

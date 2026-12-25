@@ -530,6 +530,111 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
 
 
 
+// Single-token vectorized BF16 projection body (identical arithmetic to the
+// num_tokens == 1 path of linear_body). Used by fused sibling-projection
+// kernels so Q/K/V or gate/up execute in one dispatch without changing the
+// per-row accumulation order or BF16 output rounding.
+template <loom::type::size_type RowsN, loom::type::size_type ColsN>
+[[loom::inline]] void linear_single_token_plain_body(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> weight,
+    loom::type::buffer<BFloat> output) {
+  constexpr Index kRows = Index{static_cast<long long>(RowsN)};
+  constexpr Index kCols = Index{static_cast<long long>(ColsN)};
+  constexpr long long kRowsMax = static_cast<long long>(RowsN) - 1;
+  constexpr long long kColsVecMax = static_cast<long long>(ColsN) - 8;
+  auto iv = loom::buffer::view<loom::type::dynamic, ColsN>(
+      input, loom::type::indices{Index{1}});
+  auto wv = loom::buffer::view<RowsN, ColsN>(weight, {});
+  auto ov = loom::buffer::view<loom::type::dynamic, RowsN>(
+      output, loom::type::indices{Index{1}});
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index vec_step = lanes * Index{8};
+  Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  for (Index row = static_cast<Index>(loom::kernel::workgroup::id.x);
+       row < kRows; row = row + task_stride) {
+    loom::assume(loom::predicate::range(row, 0, kRowsMax));
+    Float8 sum = zero;
+    for (Index channel = lane * Index{8}; channel < kCols;
+         channel = channel + vec_step) {
+      loom::assume(loom::predicate::range(channel, 0, kColsVecMax));
+      BFloat8 xv = loom::vector::load<BFloat8>(
+          iv, loom::type::indices{Index{0}, channel});
+      BFloat8 w = loom::vector::load<BFloat8>(
+          wv, loom::type::indices{row, channel});
+      Float8 xf = loom::convert<Float8>(xv);
+      Float8 wf = loom::convert<Float8>(w);
+      sum = loom::vector::fmaf(wf, xf, sum);
+    }
+    float partial = loom::vector::reduce::addf(sum, 0.0f);
+    float r = loom::kernel::workgroup::reduce::addf(partial);
+    if (lane == Index{0}) {
+      loom::view::store(linear_epilogue<false, 0>(r, 0.0f, 0.0f), ov,
+                        Index{0}, row);
+    }
+  }
+}
+
+static loom::kernel::configuration config_qwen_tts_lin_fused() {
+  QWEN_TTS_LAUNCH_1024();
+}
+
+[[loom::kernel(config_qwen_tts_lin_fused),
+  loom::symbol("qwen_tts_lin_talker_qkv")]]
+void qwen_tts_lin_talker_qkv(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> q_weight,
+    loom::type::buffer<const BFloat> k_weight,
+    loom::type::buffer<const BFloat> v_weight,
+    loom::type::buffer<BFloat> q_out,
+    loom::type::buffer<BFloat> k_out,
+    loom::type::buffer<BFloat> v_out) {
+  linear_single_token_plain_body<2048, 2048>(input, q_weight, q_out);
+  linear_single_token_plain_body<1024, 2048>(input, k_weight, k_out);
+  linear_single_token_plain_body<1024, 2048>(input, v_weight, v_out);
+}
+
+[[loom::kernel(config_qwen_tts_lin_fused),
+  loom::symbol("qwen_tts_lin_talker_gateup")]]
+void qwen_tts_lin_talker_gateup(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> gate_weight,
+    loom::type::buffer<const BFloat> up_weight,
+    loom::type::buffer<BFloat> gate_out,
+    loom::type::buffer<BFloat> up_out) {
+  linear_single_token_plain_body<6144, 2048>(input, gate_weight, gate_out);
+  linear_single_token_plain_body<6144, 2048>(input, up_weight, up_out);
+}
+
+[[loom::kernel(config_qwen_tts_lin_fused),
+  loom::symbol("qwen_tts_lin_pred_qkv")]]
+void qwen_tts_lin_pred_qkv(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> q_weight,
+    loom::type::buffer<const BFloat> k_weight,
+    loom::type::buffer<const BFloat> v_weight,
+    loom::type::buffer<BFloat> q_out,
+    loom::type::buffer<BFloat> k_out,
+    loom::type::buffer<BFloat> v_out) {
+  linear_single_token_plain_body<2048, 1024>(input, q_weight, q_out);
+  linear_single_token_plain_body<1024, 1024>(input, k_weight, k_out);
+  linear_single_token_plain_body<1024, 1024>(input, v_weight, v_out);
+}
+
+[[loom::kernel(config_qwen_tts_lin_fused),
+  loom::symbol("qwen_tts_lin_pred_gateup")]]
+void qwen_tts_lin_pred_gateup(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> gate_weight,
+    loom::type::buffer<const BFloat> up_weight,
+    loom::type::buffer<BFloat> gate_out,
+    loom::type::buffer<BFloat> up_out) {
+  linear_single_token_plain_body<3072, 1024>(input, gate_weight, gate_out);
+  linear_single_token_plain_body<3072, 1024>(input, up_weight, up_out);
+}
+
 // --- Command kernels (read runtime token counts from work or launch arg) ---
 
 template <loom::type::size_type RowsN, loom::type::size_type ColsN,

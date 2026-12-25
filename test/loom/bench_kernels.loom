@@ -64,7 +64,7 @@ check.case public @bench_lin_codec_head {
 // Codec F32 decode-window shapes. Work word 11 is kWorkDecodeWindow; an iota
 // with step 8 sets word 11 to 88 (the worst-case 72+16 decode window).
 check.case public @bench_codec_q {
-  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %work = check.file.read.npy path("fixtures/bench_work_full_88.npy") : tensor<16xi32>
   %input = check.generate.fill value(0.1) : tensor<88x512xf32>
   %weight = check.generate.fill value(0.01) : tensor<1024x512xf32>
   %bias = check.generate.fill value(0.0) : tensor<1024xf32>
@@ -74,7 +74,7 @@ check.case public @bench_codec_q {
 }
 
 check.case public @bench_codec_swiglu {
-  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %work = check.file.read.npy path("fixtures/bench_work_full_88.npy") : tensor<16xi32>
   %gate = check.generate.fill value(0.1) : tensor<90112xf32>
   %up = check.generate.fill value(0.1) : tensor<90112xf32>
   %output = check.generate.fill value(0.0) : tensor<90112xf32>
@@ -83,22 +83,68 @@ check.case public @bench_codec_swiglu {
 }
 
 check.case public @bench_codec_layernorm {
-  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
-  %input = check.generate.fill value(0.1) : tensor<352x1024xf32>
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<104x1024xf32>
   %weight = check.generate.fill value(1.0) : tensor<1024xf32>
   %bias = check.generate.fill value(0.0) : tensor<1024xf32>
-  %output = check.generate.fill value(0.0) : tensor<352x1024xf32>
-  kernel.launch @tts_codec_layernorm(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<352x1024xf32>, tensor<1024xf32>, tensor<1024xf32>, tensor<352x1024xf32>)
+  %output = check.generate.fill value(0.0) : tensor<104x1024xf32>
+  kernel.launch @tts_codec_layernorm(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<104x1024xf32>, tensor<1024xf32>, tensor<1024xf32>, tensor<104x1024xf32>)
   check.return
 }
 
 check.case public @bench_codec_in_proj {
-  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %work = check.file.read.npy path("fixtures/bench_work_full_88.npy") : tensor<16xi32>
   %input = check.generate.fill value(0.1) : tensor<88x1024xf32>
   %weight = check.generate.fill value(0.01) : tensor<512x1024xf32>
   %bias = check.generate.fill value(0.0) : tensor<512xf32>
   %output = check.generate.fill value(0.0) : tensor<88x512xf32>
   kernel.launch @tts_codec_in_proj(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<88x1024xf32>, tensor<512x1024xf32>, tensor<512xf32>, tensor<88x512xf32>)
+  check.return
+}
+
+// Fused pass 1/2 production-shape cases (compact decoder window 26).
+check.case public @bench_conv_snake_b1_d1 {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<832x768xf32>
+  %weight = check.generate.fill value(0.01) : tensor<768x768x7xf32>
+  %bias = check.generate.fill value(0.0) : tensor<768xf32>
+  %alpha = check.generate.fill value(0.0) : tensor<768xf32>
+  %beta = check.generate.fill value(0.0) : tensor<768xf32>
+  %output = check.generate.fill value(0.0) : tensor<832x768xf32>
+  kernel.launch @tts_codec_b1_r_d1_c1_snake(%work, %input, %weight, %bias, %alpha, %beta, %output) : (tensor<16xi32>, tensor<832x768xf32>, tensor<768x768x7xf32>, tensor<768xf32>, tensor<768xf32>, tensor<768xf32>, tensor<832x768xf32>)
+  check.return
+}
+
+check.case public @bench_conv_add_b1 {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<832x768xf32>
+  %weight = check.generate.fill value(0.01) : tensor<768x768x1xf32>
+  %bias = check.generate.fill value(0.0) : tensor<768xf32>
+  %residual = check.generate.fill value(0.1) : tensor<832x768xf32>
+  %output = check.generate.fill value(0.0) : tensor<832x768xf32>
+  kernel.launch @tts_codec_b1_r_c2_add(%work, %input, %weight, %bias, %residual, %output) : (tensor<16xi32>, tensor<832x768xf32>, tensor<768x768x1xf32>, tensor<768xf32>, tensor<832x768xf32>, tensor<832x768xf32>)
+  check.return
+}
+
+check.case public @bench_conv_snake_b2_d1 {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<4160x384xf32>
+  %weight = check.generate.fill value(0.01) : tensor<384x384x7xf32>
+  %bias = check.generate.fill value(0.0) : tensor<384xf32>
+  %alpha = check.generate.fill value(0.0) : tensor<384xf32>
+  %beta = check.generate.fill value(0.0) : tensor<384xf32>
+  %output = check.generate.fill value(0.0) : tensor<4160x384xf32>
+  kernel.launch @tts_codec_b2_r_d1_c1_snake(%work, %input, %weight, %bias, %alpha, %beta, %output) : (tensor<16xi32>, tensor<4160x384xf32>, tensor<384x384x7xf32>, tensor<384xf32>, tensor<384xf32>, tensor<384xf32>, tensor<4160x384xf32>)
+  check.return
+}
+
+check.case public @bench_talker_gateup {
+  %input = check.generate.fill value(0.1) : tensor<1x2048xbf16>
+  %gw = check.generate.fill value(0.01) : tensor<6144x2048xbf16>
+  %uw = check.generate.fill value(0.01) : tensor<6144x2048xbf16>
+  %gout = check.generate.fill value(0.0) : tensor<1x6144xbf16>
+  %uout = check.generate.fill value(0.0) : tensor<1x6144xbf16>
+  kernel.launch @qwen_tts_lin_talker_gateup(%input, %gw, %uw, %gout, %uout) : (tensor<1x2048xbf16>, tensor<6144x2048xbf16>, tensor<6144x2048xbf16>, tensor<1x6144xbf16>, tensor<1x6144xbf16>)
   check.return
 }
 
@@ -111,3 +157,7 @@ check.benchmark<@bench_codec_q> @codec_q_88
 check.benchmark<@bench_codec_swiglu> @codec_swiglu_88
 check.benchmark<@bench_codec_layernorm> @codec_layernorm_88
 check.benchmark<@bench_codec_in_proj> @codec_in_proj_88
+check.benchmark<@bench_conv_snake_b1_d1> @conv_snake_b1_d1
+check.benchmark<@bench_conv_add_b1> @conv_add_b1
+check.benchmark<@bench_conv_snake_b2_d1> @conv_snake_b2_d1
+check.benchmark<@bench_talker_gateup> @talker_gateup_1

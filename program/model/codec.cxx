@@ -158,6 +158,78 @@ void tts_codec_slice_rows(loom::type::buffer<unsigned char> work,
   }
 }
 
+template <loom::type::size_type RowsN, loom::type::size_type ColsN, int Scale>
+[[loom::inline]] void f32_linear_resadd_scale_body(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const float> input,
+    loom::type::buffer<const float> weight,
+    loom::type::buffer<const float> bias,
+    loom::type::buffer<const float> residual,
+    loom::type::buffer<const float> gamma,
+    loom::type::buffer<float> output) {
+  constexpr long long kRowsV = static_cast<long long>(RowsN);
+  constexpr long long kColsV = static_cast<long long>(ColsN);
+  constexpr long long kColsMax = kColsV - 4;
+  Index tokens = codec_decode_window(work) * Index{Scale};
+  loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
+  auto iv = loom::buffer::view<loom::type::dynamic, ColsN>(
+      input, loom::type::indices{tokens});
+  auto wv = loom::buffer::view<RowsN, ColsN>(weight, {});
+  auto ov = loom::buffer::view<loom::type::dynamic, RowsN>(
+      output, loom::type::indices{tokens});
+  auto rv = loom::buffer::view<loom::type::dynamic, RowsN>(
+      residual, loom::type::indices{tokens});
+  auto bv = loom::buffer::view<RowsN>(bias, {});
+  auto gv = loom::buffer::view<RowsN>(gamma, {});
+  Index total = tokens * Index{kRowsV};
+  Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  Index vec_step = lanes * Index{4};
+  Float4 zero = {0.0f, 0.0f, 0.0f, 0.0f};
+  for (Index task = static_cast<Index>(loom::kernel::workgroup::id.x);
+       task < total; task = task + task_stride) {
+    loom::assume(loom::predicate::lt(task, total));
+    Index row = task % Index{kRowsV};
+    Index token = task / Index{kRowsV};
+    loom::assume(loom::predicate::range(row, 0, kRowsV - 1));
+    loom::assume(loom::predicate::lt(token, tokens));
+    Float4 acc = zero;
+    for (Index c = lane * Index{4}; c < Index{kColsV}; c = c + vec_step) {
+      loom::assume(loom::predicate::range(c, 0, kColsMax));
+      Float4 x = loom::vector::load<Float4>(
+          iv, loom::type::indices{token, c});
+      Float4 w = loom::vector::load<Float4>(
+          wv, loom::type::indices{row, c});
+      acc = loom::vector::fmaf(w, x, acc);
+    }
+    float partial = loom::vector::reduce::addf(acc, 0.0f);
+    float sum = loom::kernel::workgroup::reduce::addf(partial);
+    if (lane == Index{0}) {
+      float y = sum + loom::view::load(bv, row);
+      float r = loom::view::load(rv, token, row);
+      float g = loom::view::load(gv, row);
+      loom::view::store(r + y * g, ov, token, row);
+    }
+  }
+}
+
+#define TTS_LINEAR_ADD_KERNEL(sym, Rows, Cols, Scale)                      \
+  [[loom::kernel(config_tts_codec), loom::symbol(#sym)]]                   \
+  void sym(loom::type::buffer<unsigned char> work,                         \
+           loom::type::buffer<const float> input,                          \
+           loom::type::buffer<const float> weight,                         \
+           loom::type::buffer<const float> bias,                           \
+           loom::type::buffer<const float> residual,                       \
+           loom::type::buffer<const float> gamma,                          \
+           loom::type::buffer<float> output) {                             \
+    f32_linear_resadd_scale_body<Rows, Cols, Scale>(                       \
+        work, input, weight, bias, residual, gamma, output);               \
+  }
+
+TTS_LINEAR_ADD_KERNEL(tts_codec_cn_pw2_add, 1024, 4096, 4)
+TTS_LINEAR_ADD_KERNEL(tts_codec_cn2_pw2_add, 1024, 4096, 2)
+
 // --- F32 SwiGLU (codec transformer MLP) ---------------------------------
 
 [[loom::kernel(config_tts_codec), loom::symbol("tts_codec_swiglu")]]
@@ -483,6 +555,193 @@ TTS_CONV_KERNEL(tts_codec_b1_r_c2, 768, 768, 1, 1, 1, true, 32)
 TTS_CONV_KERNEL(tts_codec_b2_r_c2, 384, 384, 1, 1, 1, true, 160)
 TTS_CONV_KERNEL(tts_codec_b3_r_c2, 192, 192, 1, 1, 1, true, 640)
 TTS_CONV_KERNEL(tts_codec_b4_r_c2, 96, 96, 1, 1, 1, true, 1920)
+
+// --- Fused conv epilogues (SnakeBeta / residual add) ---------------------
+
+[[loom::inline]] float codec_snake_value(float x, float alpha_raw,
+                                         float beta_raw) {
+  float a = loom::scalar::approximate::expf(alpha_raw);
+  float b = loom::scalar::approximate::expf(beta_raw);
+  float s = loom::scalar::approximate::sinf(x * a);
+  return x + (s * s) / (b + 1.0e-9f);
+}
+
+template <loom::type::size_type CinN, loom::type::size_type CoutN,
+          loom::type::size_type KernelN, loom::type::size_type DilationN,
+          loom::type::size_type GroupsN, bool HasBias, int Scale>
+[[loom::inline]] void f32_conv_snake_body(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const float> input,
+    loom::type::buffer<const float> weight,
+    loom::type::buffer<const float> bias,
+    loom::type::buffer<const float> alpha,
+    loom::type::buffer<const float> beta,
+    loom::type::buffer<float> output) {
+  constexpr long long kCinV = static_cast<long long>(CinN);
+  constexpr long long kCoutV = static_cast<long long>(CoutN);
+  constexpr long long kKV = static_cast<long long>(KernelN);
+  constexpr long long kDV = static_cast<long long>(DilationN);
+  constexpr long long kGV = static_cast<long long>(GroupsN);
+  constexpr long long kCinLocal = kCinV / kGV;
+  Index tokens = (Scale == 1 ? codec_window(work)
+                             : codec_decode_window(work)) * Index{Scale};
+  loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
+  auto iv = loom::buffer::view<loom::type::dynamic, CinN>(
+      input, loom::type::indices{tokens});
+  auto ov = loom::buffer::view<loom::type::dynamic, CoutN>(
+      output, loom::type::indices{tokens});
+  auto wv = loom::buffer::view<CoutN, kCinLocal, KernelN>(weight, {});
+  auto bv = loom::buffer::view<CoutN>(bias, {});
+  auto av = loom::buffer::view<CoutN>(alpha, {});
+  auto betav = loom::buffer::view<CoutN>(beta, {});
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index blocks = (tokens + lanes - Index{1}) / lanes;
+  Index total = blocks * Index{kCoutV};
+  Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  for (Index task = static_cast<Index>(loom::kernel::workgroup::id.x);
+       task < total; task = task + task_stride) {
+    loom::assume(loom::predicate::lt(task, total));
+    Index co = task % Index{kCoutV};
+    Index block = task / Index{kCoutV};
+    loom::assume(loom::predicate::range(co, 0, kCoutV - 1));
+    loom::assume(loom::predicate::lt(block, blocks));
+    Index t = block * lanes + lane;
+    if (t < tokens) {
+      loom::assume(loom::predicate::lt(t, tokens));
+      Index group = co / Index{kCoutV / kGV};
+      float acc = HasBias ? loom::view::load(bv, co) : 0.0f;
+      for (Index cl = Index{0}; cl < Index{kCinLocal}; cl = cl + Index{1}) {
+        Index ci = group * Index{kCinLocal} + cl;
+        loom::assume(loom::predicate::range(ci, 0, kCinV - 1));
+        for (Index kk = Index{0}; kk < Index{kKV}; kk = kk + Index{1}) {
+          Index off = (Index{kKV} - Index{1} - kk) * Index{kDV};
+          Index src_t = t - off;
+          if (t >= off && src_t < tokens) {
+            loom::assume(loom::predicate::range(
+                src_t, 0, kDecodeMaxWindow * 1920 - 1));
+            float x = loom::view::load(iv, src_t, ci);
+            float w = loom::view::load(wv, co, cl, kk);
+            acc = acc + x * w;
+          }
+        }
+      }
+      float y = codec_snake_value(
+          acc, loom::view::load(av, co), loom::view::load(betav, co));
+      loom::view::store(y, ov, t, co);
+    }
+  }
+}
+
+template <loom::type::size_type RowsN, loom::type::size_type ColsN,
+          int Scale, bool PostSnake>
+[[loom::inline]] void f32_conv1_resadd_body(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const float> input,
+    loom::type::buffer<const float> weight,
+    loom::type::buffer<const float> bias,
+    loom::type::buffer<const float> residual,
+    loom::type::buffer<const float> alpha,
+    loom::type::buffer<const float> beta,
+    loom::type::buffer<float> output) {
+  Index tokens = codec_decode_window(work) * Index{Scale};
+  loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
+  auto iv = loom::buffer::view<loom::type::dynamic, RowsN>(
+      input, loom::type::indices{tokens});
+  auto ov = loom::buffer::view<loom::type::dynamic, ColsN>(
+      output, loom::type::indices{tokens});
+  auto rv = loom::buffer::view<loom::type::dynamic, ColsN>(
+      residual, loom::type::indices{tokens});
+  auto wv = loom::buffer::view<ColsN, RowsN, 1>(weight, {});
+  auto bv = loom::buffer::view<ColsN>(bias, {});
+  auto av = loom::buffer::view<ColsN>(alpha, {});
+  auto betav = loom::buffer::view<ColsN>(beta, {});
+  Index total = tokens * Index{ColsN};
+  Index i = grid_index();
+  Index stride = grid_stride();
+  for (; i < total; i = i + stride) {
+    loom::assume(loom::predicate::lt(i, total));
+    Index co = i % Index{ColsN};
+    Index t = i / Index{ColsN};
+    loom::assume(loom::predicate::range(co, 0, ColsN - 1));
+    loom::assume(loom::predicate::lt(t, tokens));
+    float acc = loom::view::load(bv, co);
+    for (Index ci = Index{0}; ci < Index{RowsN}; ci = ci + Index{1}) {
+      loom::assume(loom::predicate::range(ci, 0, RowsN - 1));
+      acc = acc + loom::view::load(iv, t, ci) *
+                      loom::view::load(wv, co, ci, Index{0});
+    }
+    float y = loom::view::load(rv, t, co) + acc;
+    if constexpr (PostSnake) {
+      y = codec_snake_value(y, loom::view::load(av, co),
+                            loom::view::load(betav, co));
+    }
+    loom::view::store(y, ov, t, co);
+  }
+}
+
+#define TTS_CONV_SNAKE_KERNEL(sym, Cin, Cout, K, Dil, Groups, Scale)       \
+  [[loom::kernel(config_tts_codec), loom::symbol(#sym)]]                   \
+  void sym(loom::type::buffer<unsigned char> work,                         \
+           loom::type::buffer<const float> input,                          \
+           loom::type::buffer<const float> weight,                         \
+           loom::type::buffer<const float> bias,                           \
+           loom::type::buffer<const float> alpha,                          \
+           loom::type::buffer<const float> beta,                           \
+           loom::type::buffer<float> output) {                             \
+    f32_conv_snake_body<Cin, Cout, K, Dil, Groups, true, Scale>(           \
+        work, input, weight, bias, alpha, beta, output);                   \
+  }
+
+#define TTS_CONV1_RESADD_KERNEL(sym, C, Scale)                             \
+  [[loom::kernel(config_tts_codec), loom::symbol(#sym)]]                   \
+  void sym(loom::type::buffer<unsigned char> work,                         \
+           loom::type::buffer<const float> input,                          \
+           loom::type::buffer<const float> weight,                         \
+           loom::type::buffer<const float> bias,                           \
+           loom::type::buffer<const float> residual,                       \
+           loom::type::buffer<float> output) {                             \
+    f32_conv1_resadd_body<C, C, Scale, false>(                             \
+        work, input, weight, bias, residual, bias, bias, output);          \
+  }
+
+#define TTS_CONV1_RESADD_SNAKE_KERNEL(sym, C, Scale)                       \
+  [[loom::kernel(config_tts_codec), loom::symbol(#sym)]]                   \
+  void sym(loom::type::buffer<unsigned char> work,                         \
+           loom::type::buffer<const float> input,                          \
+           loom::type::buffer<const float> weight,                         \
+           loom::type::buffer<const float> bias,                           \
+           loom::type::buffer<const float> residual,                       \
+           loom::type::buffer<const float> alpha,                          \
+           loom::type::buffer<const float> beta,                           \
+           loom::type::buffer<float> output) {                             \
+    f32_conv1_resadd_body<C, C, Scale, true>(                              \
+        work, input, weight, bias, residual, alpha, beta, output);         \
+  }
+
+// Fused dec0 + SnakeBeta(1536), conv7 + SnakeBeta(d1/d3/d9), and conv1 +
+// residual add (+ optional next-block SnakeBeta for the final unit).
+TTS_CONV_SNAKE_KERNEL(tts_codec_dec0_snake, 1024, 1536, 7, 1, 1, 4)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d1_c1_snake, 768, 768, 7, 1, 1, 32)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d3_c1_snake, 768, 768, 7, 3, 1, 32)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d9_c1_snake, 768, 768, 7, 9, 1, 32)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d1_c1_snake, 384, 384, 7, 1, 1, 160)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d3_c1_snake, 384, 384, 7, 3, 1, 160)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d9_c1_snake, 384, 384, 7, 9, 1, 160)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d1_c1_snake, 192, 192, 7, 1, 1, 640)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d3_c1_snake, 192, 192, 7, 3, 1, 640)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d9_c1_snake, 192, 192, 7, 9, 1, 640)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d1_c1_snake, 96, 96, 7, 1, 1, 1920)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d3_c1_snake, 96, 96, 7, 3, 1, 1920)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1, 1920)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b1_r_c2_add, 768, 32)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b2_r_c2_add, 384, 160)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b3_r_c2_add, 192, 640)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b4_r_c2_add, 96, 1920)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b1_r_c2_add_snake, 768, 32)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b2_r_c2_add_snake, 384, 160)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b3_r_c2_add_snake, 192, 640)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b4_r_c2_add_snake, 96, 1920)
 
 // --- F32 causal transposed convolutions --------------------------------
 
