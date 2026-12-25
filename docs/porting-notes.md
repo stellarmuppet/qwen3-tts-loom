@@ -265,7 +265,10 @@ statistics are F32; no quantization was introduced.
 
 ## Validation record (2026-12-25)
 
-All validation ran on the workspace host (AMD Ryzen Threadripper 3970X,
+Package commit `b704c36` (implementation + validation tooling) plus the
+isolated-kernel-benchmark follow-up; checkpoint revisions and archive paths
+are in the Checkpoint identity section above. All validation ran on the
+workspace host (AMD Ryzen Threadripper 3970X,
 128 GiB RAM; Radeon PRO W7900 GPU 1 `0000:4c:00.0` under 204 W cap; GPU 1
 exclusive `gpu-lock` for GPU runs; CPU-only work outside the lock). GPU lock
 runs were recorded with owner `tts-port1`, bead `sw-tts-nlt.1`; `gpu-lock
@@ -339,6 +342,33 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   `qwen_tts_dec_rmsnorm` `legalize-math requires a target math policy for
   x86.scalar.core before legalizing vector.mulf`), the same accepted exception
   as Qwen3-ASR; `x86:avx2` is the validated CPU target.
+- **Isolated kernel benchmarks (idle GPU 1, `gpu-lock` mode benchmark, 204 W):**
+  `test/run_loom_bench.py --loom-bin-dir=/home/stella/workspace/venvs/hrx-serve/bin
+  --device=amdgpu://1 --measure=dispatch_complete --batch-size=32
+  --max-batches=50 --output=scratch/bench_kernels.json` imports
+  `program/model/commands.cxx`, appends `test/loom/bench_kernels.loom`, and
+  runs 9 production-shape checks: **9/9 state=ok, correctness passed**, 0
+  warnings, 0 allocation spills/reloads, `scratch/bench_kernels.json`.
+  Talker shapes use the 768-token prompt cap (`[768, *]` BF16); codec shapes
+  use the 88-frame worst-case decode window (72+16 sliding context, F32):
+
+  | kernel | shape / workload | p50 µs | p90 µs | VGPR | SGPR | occupancy | code B |
+  | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `qwen_tts_dec_rmsnorm` | 768 tokens x 2048 | 8.0 | 13.5 | 39 | 28 | 100% | 1904 |
+  | `qwen_tts_lin_q` | 768 x 2048->2048 | 373.4 | 374.8 | 72 | 34 | 75% | 5112 |
+  | `qwen_tts_lin_gate` | 768 x 2048->6144 | 807.9 | 828.6 | 72 | 36 | 75% | 5180 |
+  | `qwen_tts_lin_down` | 768 x 6144->2048 residual | 1097.1 | 1112.1 | 72 | 38 | 75% | 6628 |
+  | `qwen_tts_lin_codec_head` | 1 x 2048->3072 | 8.6 | 9.2 | 72 | 36 | 75% | 5180 |
+  | `tts_codec_q` | 88 x 512->1024 F32 | 78.0 | 78.7 | 16 | 16 | 100% | 404 |
+  | `tts_codec_swiglu` | 88 x 1024 F32 | 2.3 | 2.4 | 10 | 16 | 100% | 256 |
+  | `tts_codec_layernorm` | 352 x 1024 F32 | 14.8 | 14.9 | 9 | 16 | 100% | 464 |
+  | `tts_codec_in_proj` | 88 x 1024->512 F32 | 77.6 | 78.1 | 16 | 18 | 100% | 416 |
+
+  These are isolated dispatch timings, not end-to-end serving numbers; they
+  show the talker projections are BF16 WMMA-dominated while the F32 codec
+  transformer layers are lightweight, consistent with the serving RTF being
+  dominated by repeated full decoder-window recomputation on the unoptimized
+  codec decode path recorded under V5.
 - **Kernel unit tests:** `test/run_loom_unit.py` runs 4 cases in
   `test/loom/kernels_test.loom` (BF16 linear plain/residual, guard-row linear,
   guard-row RMSNorm against PyTorch BF16/F32 references) on `x86:avx2 task`

@@ -154,6 +154,10 @@ BIN=/home/stella/workspace/venvs/hrx-serve/bin
 python3 test/run_compile_reports.py --loom-bin-dir=$BIN
 python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=task
 python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1 --sanitizer=access
+gpu-lock run --owner tts-port1 --bead sw-tts-nlt.1 --mode benchmark -- \
+  python3 test/run_loom_bench.py --loom-bin-dir=$BIN \
+  --device=amdgpu://1 --measure=dispatch_complete --batch-size=32 \
+  --max-batches=50 --output=scratch/bench_kernels.json
 
 python3 test/smoke_tts.py --url http://127.0.0.1:18080 --preset custom
 python3 test/tts_boundary.py --url http://127.0.0.1:18080 --preset custom --long
@@ -177,8 +181,9 @@ oracle environment) plus the per-stage measurements recorded in
 Validation evidence (V1–V5) is recorded in
 [`docs/porting-notes.md`](docs/porting-notes.md). Summary: V1 tokenizer exact,
 codec 76.01 dB SNR, Base x-vector corr 0.999998; V2 compile 269/269 reports
-PASS, CPU+GPU unit/sanitizer 4/4, smoke+boundary all variants, materialized
-`loom-fetch` card serves; V3 GPU 28-case ASR loop-back clean WER 0.0, stressed
+PASS, isolated kernel bench 9/9, CPU+GPU unit/sanitizer 4/4, smoke+boundary
+all variants, materialized `loom-fetch` card serves; V3 GPU 28-case ASR
+loop-back clean WER 0.0, stressed
 0.0106, Chinese CER 0.0, numbers/names review set 0.2281 (documented BF16
 near-tie/pronunciation lines), CPU subset 4/4 normalized transcript parity at
 WER 0.0; V4 35-clip blind packet generated including Pocket TTS baseline;

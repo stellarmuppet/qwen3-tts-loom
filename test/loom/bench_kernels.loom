@@ -1,0 +1,113 @@
+// Isolated production-shape kernel benchmarks for Qwen3-TTS.
+// Run through test/run_loom_bench.py, which imports commands.cxx (all
+// production kernel definitions) and appends these cases.
+
+// Talker BF16 prompt projection / MLP / residual shapes (768-token prompt cap).
+check.case public @bench_dec_rmsnorm {
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<768x2048xbf16>
+  %weight = check.generate.fill value(1.0) : tensor<2048xbf16>
+  %output = check.generate.fill value(0.0) : tensor<768x2048xbf16>
+  %tokens = check.literal value(768) : i32
+  kernel.launch @qwen_tts_dec_rmsnorm(%work, %input, %weight, %output, %tokens) : (tensor<16xi32>, tensor<768x2048xbf16>, tensor<2048xbf16>, tensor<768x2048xbf16>, i32)
+  check.return
+}
+
+check.case public @bench_lin_q {
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<768x2048xbf16>
+  %weight = check.generate.fill value(0.01) : tensor<2048x2048xbf16>
+  %bias = check.generate.fill value(0.0) : tensor<2048xbf16>
+  %aux = check.generate.fill value(0.0) : tensor<768x2048xbf16>
+  %output = check.generate.fill value(0.0) : tensor<768x2048xbf16>
+  %tokens = check.literal value(768) : i32
+  kernel.launch @qwen_tts_lin_q(%work, %input, %weight, %bias, %aux, %output, %tokens) : (tensor<16xi32>, tensor<768x2048xbf16>, tensor<2048x2048xbf16>, tensor<2048xbf16>, tensor<768x2048xbf16>, tensor<768x2048xbf16>, i32)
+  check.return
+}
+
+check.case public @bench_lin_gate {
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<768x2048xbf16>
+  %weight = check.generate.fill value(0.01) : tensor<6144x2048xbf16>
+  %bias = check.generate.fill value(0.0) : tensor<6144xbf16>
+  %aux = check.generate.fill value(0.0) : tensor<768x6144xbf16>
+  %output = check.generate.fill value(0.0) : tensor<768x6144xbf16>
+  %tokens = check.literal value(768) : i32
+  kernel.launch @qwen_tts_lin_gate(%work, %input, %weight, %bias, %aux, %output, %tokens) : (tensor<16xi32>, tensor<768x2048xbf16>, tensor<6144x2048xbf16>, tensor<6144xbf16>, tensor<768x6144xbf16>, tensor<768x6144xbf16>, i32)
+  check.return
+}
+
+check.case public @bench_lin_down {
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<768x6144xbf16>
+  %weight = check.generate.fill value(0.01) : tensor<2048x6144xbf16>
+  %bias = check.generate.fill value(0.0) : tensor<2048xbf16>
+  %aux = check.generate.fill value(0.1) : tensor<768x2048xbf16>
+  %output = check.generate.fill value(0.0) : tensor<768x2048xbf16>
+  %tokens = check.literal value(768) : i32
+  kernel.launch @qwen_tts_lin_down(%work, %input, %weight, %bias, %aux, %output, %tokens) : (tensor<16xi32>, tensor<768x6144xbf16>, tensor<2048x6144xbf16>, tensor<2048xbf16>, tensor<768x2048xbf16>, tensor<768x2048xbf16>, i32)
+  check.return
+}
+
+check.case public @bench_lin_codec_head {
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<1x2048xbf16>
+  %weight = check.generate.fill value(0.01) : tensor<3072x2048xbf16>
+  %bias = check.generate.fill value(0.0) : tensor<3072xbf16>
+  %aux = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  %output = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  %tokens = check.literal value(1) : i32
+  kernel.launch @qwen_tts_lin_codec_head(%work, %input, %weight, %bias, %aux, %output, %tokens) : (tensor<16xi32>, tensor<1x2048xbf16>, tensor<3072x2048xbf16>, tensor<3072xbf16>, tensor<1x3072xbf16>, tensor<1x3072xbf16>, i32)
+  check.return
+}
+
+// Codec F32 decode-window shapes. Work word 11 is kWorkDecodeWindow; an iota
+// with step 8 sets word 11 to 88 (the worst-case 72+16 decode window).
+check.case public @bench_codec_q {
+  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<88x512xf32>
+  %weight = check.generate.fill value(0.01) : tensor<1024x512xf32>
+  %bias = check.generate.fill value(0.0) : tensor<1024xf32>
+  %output = check.generate.fill value(0.0) : tensor<88x1024xf32>
+  kernel.launch @tts_codec_q(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<88x512xf32>, tensor<1024x512xf32>, tensor<1024xf32>, tensor<88x1024xf32>)
+  check.return
+}
+
+check.case public @bench_codec_swiglu {
+  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %gate = check.generate.fill value(0.1) : tensor<90112xf32>
+  %up = check.generate.fill value(0.1) : tensor<90112xf32>
+  %output = check.generate.fill value(0.0) : tensor<90112xf32>
+  kernel.launch @tts_codec_swiglu(%work, %gate, %up, %output) : (tensor<16xi32>, tensor<90112xf32>, tensor<90112xf32>, tensor<90112xf32>)
+  check.return
+}
+
+check.case public @bench_codec_layernorm {
+  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<352x1024xf32>
+  %weight = check.generate.fill value(1.0) : tensor<1024xf32>
+  %bias = check.generate.fill value(0.0) : tensor<1024xf32>
+  %output = check.generate.fill value(0.0) : tensor<352x1024xf32>
+  kernel.launch @tts_codec_layernorm(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<352x1024xf32>, tensor<1024xf32>, tensor<1024xf32>, tensor<352x1024xf32>)
+  check.return
+}
+
+check.case public @bench_codec_in_proj {
+  %work = check.generate.iota offset(0) step(8) : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<88x1024xf32>
+  %weight = check.generate.fill value(0.01) : tensor<512x1024xf32>
+  %bias = check.generate.fill value(0.0) : tensor<512xf32>
+  %output = check.generate.fill value(0.0) : tensor<88x512xf32>
+  kernel.launch @tts_codec_in_proj(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<88x1024xf32>, tensor<512x1024xf32>, tensor<512xf32>, tensor<88x512xf32>)
+  check.return
+}
+
+check.benchmark<@bench_dec_rmsnorm> @dec_rmsnorm_768
+check.benchmark<@bench_lin_q> @lin_q_768
+check.benchmark<@bench_lin_gate> @lin_gate_768
+check.benchmark<@bench_lin_down> @lin_down_768
+check.benchmark<@bench_lin_codec_head> @lin_codec_head_1
+check.benchmark<@bench_codec_q> @codec_q_88
+check.benchmark<@bench_codec_swiglu> @codec_swiglu_88
+check.benchmark<@bench_codec_layernorm> @codec_layernorm_88
+check.benchmark<@bench_codec_in_proj> @codec_in_proj_88
