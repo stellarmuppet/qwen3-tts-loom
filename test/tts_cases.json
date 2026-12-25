@@ -1,0 +1,259 @@
+{
+  "version": 1,
+  "model": "Qwen/Qwen3-TTS-12Hz-1.7B",
+  "description": "V3 ASR-loopback manifest: deterministic greedy seed sentinel (18446744073709551615) unless a case overrides seed.",
+  "cases": [
+    {
+      "id": "quip_01",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "ryan",
+      "instructions": "Dry and sarcastic.",
+      "text": "Oh, absolutely. Because that plan has never gone wrong before.",
+      "seed": 0
+    },
+    {
+      "id": "quip_02",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "serena",
+      "instructions": "Warm, playful and a little teasing.",
+      "text": "Well, look who finally decided to join us.",
+      "seed": 0
+    },
+    {
+      "id": "quip_03",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "vivian",
+      "instructions": "Bright, skeptical and amused.",
+      "text": "Nice try. I almost believed you for a second.",
+      "seed": 0
+    },
+    {
+      "id": "quip_04",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "uncle_fu",
+      "instructions": "Low, dry and skeptical.",
+      "text": "Mm-hmm. And I suppose the dog ate your homework too?",
+      "seed": 0
+    },
+    {
+      "id": "quip_05",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "aiden",
+      "instructions": "Deadpan and firm.",
+      "text": "Yeah, no. We are not doing that again.",
+      "seed": 0
+    },
+    {
+      "id": "quip_06",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "ono_anna",
+      "instructions": "Sweet, amused and slightly sarcastic.",
+      "text": "Oh, that is adorable. Completely wrong, but adorable.",
+      "seed": 0
+    },
+    {
+      "id": "quip_07",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "sohee",
+      "instructions": "Calm, dry and exasperated.",
+      "text": "You had one job. One. And yet here we are.",
+      "seed": 0
+    },
+    {
+      "id": "quip_08",
+      "category": "custom_quip",
+      "preset": "custom",
+      "voice": "eric",
+      "instructions": "Lively, teasing and sarcastic.",
+      "text": "Hold on, let me pretend to be surprised.",
+      "seed": 0
+    },
+    {
+      "id": "num_01",
+      "category": "numbers_dates_names",
+      "preset": "custom",
+      "voice": "ryan",
+      "instructions": "Clear and natural.",
+      "text": "On March 17, 2026, Dr. Patel paid $42.50 for 3 tickets.",
+      "seed": 0
+    },
+    {
+      "id": "num_02",
+      "category": "numbers_dates_names",
+      "preset": "custom",
+      "voice": "serena",
+      "instructions": "Calm and precise.",
+      "text": "The code is 7-4-9-2, extension 305.",
+      "seed": 0
+    },
+    {
+      "id": "num_03",
+      "category": "numbers_dates_names",
+      "preset": "custom",
+      "voice": "dylan",
+      "instructions": "Amused, dry and playful.",
+      "text": "It's 12:45 p.m., not 12:45 a.m. Check the clock, genius.",
+      "seed": 0
+    },
+    {
+      "id": "num_04",
+      "category": "numbers_dates_names",
+      "preset": "custom",
+      "voice": "aiden",
+      "instructions": "Flat and matter-of-fact.",
+      "text": "Use HTTPS, not HTTP; it's 2026.",
+      "seed": 0
+    },
+    {
+      "id": "num_05",
+      "category": "numbers_dates_names",
+      "preset": "custom",
+      "voice": "ryan",
+      "instructions": "Sarcastic and incredulous.",
+      "text": "Wait, your versus you're? Really? In this economy?",
+      "seed": 0
+    },
+    {
+      "id": "num_06",
+      "category": "numbers_dates_names",
+      "preset": "custom",
+      "voice": "sohee",
+      "instructions": "Calm and helpful.",
+      "text": "The meeting is rescheduled to Friday, January 9 at 9:30 a.m.",
+      "seed": 0
+    },
+    {
+      "id": "style_01",
+      "category": "style_emotion",
+      "preset": "custom",
+      "voice": "uncle_fu",
+      "instructions": "Gentle, calm and reassuring.",
+      "text": "Take a breath. You already know what you need to do next.",
+      "seed": 0
+    },
+    {
+      "id": "style_02",
+      "category": "style_emotion",
+      "preset": "custom",
+      "voice": "vivian",
+      "instructions": "Excited, delighted and energetic.",
+      "text": "Wait, really? That's actually awesome!",
+      "seed": 0
+    },
+    {
+      "id": "style_03",
+      "category": "style_emotion",
+      "preset": "custom",
+      "voice": "eric",
+      "instructions": "Wry, dry and skeptical.",
+      "text": "I wouldn't trust that bridge if it came with a signed certificate.",
+      "seed": 0
+    },
+    {
+      "id": "style_04",
+      "category": "style_emotion",
+      "preset": "voicedesign",
+      "voice": "design",
+      "instructions": "A warm, calm, slightly raspy male friend in his early thirties speaking slowly and reassuringly.",
+      "text": "Take a breath. You already know what you need to do next.",
+      "seed": 0
+    },
+    {
+      "id": "style_05",
+      "category": "style_emotion",
+      "preset": "voicedesign",
+      "voice": "design",
+      "instructions": "An expressive, bright young woman with a playful edge, genuinely excited.",
+      "text": "Wait, really? That's actually awesome!",
+      "seed": 0
+    },
+    {
+      "id": "style_06",
+      "category": "style_emotion",
+      "preset": "voicedesign",
+      "voice": "design",
+      "instructions": "A dry, deadpan, sarcastic middle-aged man with a low voice.",
+      "text": "Oh, sure, blame the algorithm.",
+      "seed": 0
+    },
+    {
+      "id": "long_01",
+      "category": "long_bounded",
+      "preset": "custom",
+      "voice": "ryan",
+      "instructions": "Dry, sarcastic and conversational.",
+      "text": "Okay, let's think this through instead of panicking. You have three things to do today. First, open the document. Second, fix the two sentences you already know are wrong. Third, send it. That's it.",
+      "seed": 0
+    },
+    {
+      "id": "long_02",
+      "category": "long_bounded",
+      "preset": "voicedesign",
+      "voice": "design",
+      "instructions": "A warm, dry, slightly sarcastic friend in her early thirties, speaking at a relaxed conversational pace.",
+      "text": "Okay, let's think this through instead of panicking. You have three things to do today. First, open the document. Second, fix the two sentences you already know are wrong. Third, send it. That's it.",
+      "seed": 0
+    },
+    {
+      "id": "long_03",
+      "category": "long_bounded",
+      "preset": "base",
+      "voice": "reference",
+      "instructions": "",
+      "text": "Okay, let's think this through instead of panicking. You have three things to do today. First, open the document. Second, fix the two sentences you already know are wrong. Third, send it. That's it.",
+      "seed": 0
+    },
+    {
+      "id": "base_01",
+      "category": "base_clone",
+      "preset": "base",
+      "voice": "reference",
+      "instructions": "",
+      "text": "Okay, listen. I'm not saying you're wrong. I'm saying you're confidently wrong.",
+      "seed": 0
+    },
+    {
+      "id": "base_02",
+      "category": "base_clone",
+      "preset": "base",
+      "voice": "reference",
+      "instructions": "",
+      "text": "Take a breath. You already know what you need to do next.",
+      "seed": 0
+    },
+    {
+      "id": "base_03",
+      "category": "base_clone",
+      "preset": "base",
+      "voice": "reference",
+      "instructions": "",
+      "text": "On March 17, 2026, Dr. Patel paid $42.50 for 3 tickets.",
+      "seed": 0
+    },
+    {
+      "id": "zh_01",
+      "category": "non_english",
+      "preset": "custom",
+      "voice": "ryan-zh",
+      "instructions": "",
+      "text": "\u522b\u62c5\u5fc3\uff0c\u8fd9\u4ef6\u4e8b\u6ca1\u6709\u4f60\u60f3\u7684\u90a3\u4e48\u590d\u6742\u3002",
+      "seed": 0
+    },
+    {
+      "id": "zh_02",
+      "category": "non_english",
+      "preset": "custom",
+      "voice": "vivian-zh",
+      "instructions": "\u6e29\u67d4\u3001\u5e73\u9759\u3001\u5173\u5207\u3002",
+      "text": "\u4f60\u4eca\u5929\u770b\u8d77\u6765\u6709\u70b9\u7d2f\uff0c\u8981\u4e0d\u8981\u5148\u4f11\u606f\u4e00\u4e0b\uff1f",
+      "seed": 0
+    }
+  ]
+}

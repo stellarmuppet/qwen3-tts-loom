@@ -1,0 +1,381 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ROCm/hrx-system/main/loom/py/loom/model/model-card.v1.schema.json",
+  "schema_version": 1,
+  "model": {
+    "id": "Qwen/Qwen3-TTS-12Hz-1.7B",
+    "name": "Qwen3-TTS-12Hz 1.7B",
+    "description": "Qwen3-TTS-12Hz 1.7B speech generation (CustomVoice timbres with style instructions, VoiceDesign description-driven voices, and Base voice cloning) on the Loom speech service ABI 2.",
+    "origin": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+    },
+    "license": "Apache-2.0"
+  },
+  "origins": {
+    "checkpoint_custom": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+      "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+    },
+    "checkpoint_design": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+      "revision": "5ecdb67327fd37bb2e042aab12ff7391903235d3"
+    },
+    "checkpoint_base": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "revision": "fd4b254389122332181a7c3db7f27e918eec64e3"
+    },
+    "tokenizer": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+      "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3"
+    }
+  },
+  "programs": {
+    "source": {
+      "directory": "program/model",
+      "inputs": [
+        {
+          "path": "program/service/speech/prepare.cxx",
+          "format": "cxx",
+          "data": [
+            "program/service/speech/service.h",
+            "program/model/model.h",
+            "program/model/weights.loom"
+          ]
+        },
+        {
+          "path": "program/service/speech/control.cxx",
+          "format": "cxx",
+          "data": [
+            "program/service/speech/service.h",
+            "program/model/model.h"
+          ]
+        }
+      ],
+      "libraries": [
+        {
+          "path": "program/model/config.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/model.h"
+          ]
+        },
+        {
+          "path": "program/model/commands.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/talker.cxx",
+            "program/model/prefill.cxx",
+            "program/model/codec.cxx",
+            "program/model/linear.cxx",
+            "program/model/model_math.h",
+            "program/model/model.h",
+            "program/model/base.cxx"
+          ]
+        }
+      ]
+    }
+  },
+  "services": {
+    "speech": {
+      "kind": "speech",
+      "version": 2,
+      "options": [],
+      "interface": {
+        "input": "UTF-8 text with optional style/voice instructions and a registered voice ID",
+        "output": {
+          "sample_rate": 24000,
+          "channels": 1,
+          "internal_dtype": "f32",
+          "pcm_dtype": "s16le"
+        }
+      }
+    }
+  },
+  "variants": {
+    "custom-1.7b": {
+      "description": "Qwen3-TTS-12Hz-1.7B-CustomVoice BF16 checkpoint with nine stock timbres plus style/emotion instructions; bilingual English/Chinese voice IDs.",
+      "services": {
+        "speech": {
+          "programs": [
+            "source"
+          ],
+          "config": {
+            "tts.variant_type": 0,
+            "tts.model_size": 0
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.safetensors",
+                  "origin": "@checkpoint_custom/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_custom/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "serena": {
+              "file": {
+                "path": "voice/custom/serena.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "vivian": {
+              "file": {
+                "path": "voice/custom/vivian.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "uncle_fu": {
+              "file": {
+                "path": "voice/custom/uncle_fu.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ryan": {
+              "file": {
+                "path": "voice/custom/ryan.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "aiden": {
+              "file": {
+                "path": "voice/custom/aiden.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ono_anna": {
+              "file": {
+                "path": "voice/custom/ono_anna.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "sohee": {
+              "file": {
+                "path": "voice/custom/sohee.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "eric": {
+              "file": {
+                "path": "voice/custom/eric.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "dylan": {
+              "file": {
+                "path": "voice/custom/dylan.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "vivian-zh": {
+              "file": {
+                "path": "voice/custom/vivian-zh.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ryan-zh": {
+              "file": {
+                "path": "voice/custom/ryan-zh.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
+    },
+    "voicedesign-1.7b": {
+      "description": "Qwen3-TTS-12Hz-1.7B-VoiceDesign BF16 checkpoint; voice and style come from natural-language instructions.",
+      "services": {
+        "speech": {
+          "programs": [
+            "source"
+          ],
+          "config": {
+            "tts.variant_type": 1,
+            "tts.model_size": 0
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.safetensors",
+                  "origin": "@checkpoint_design/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_design/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "design": {
+              "file": {
+                "path": "voice/design/design.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "design-zh": {
+              "file": {
+                "path": "voice/design/design-zh.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
+    },
+    "base-1.7b": {
+      "description": "Qwen3-TTS-12Hz-1.7B-Base BF16 checkpoint; ABI 2 reference-audio uploads run the ECAPA-TDNN speaker encoder for x-vector voice cloning.",
+      "services": {
+        "speech": {
+          "programs": [
+            "source"
+          ],
+          "config": {
+            "tts.variant_type": 2,
+            "tts.model_size": 0
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.safetensors",
+                  "origin": "@checkpoint_base/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_base/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "reference": {
+              "file": {
+                "path": "voice/base/reference.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
+    }
+  },
+  "presets": {
+    "custom": {
+      "service": "speech",
+      "variant": "custom-1.7b",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 4515582468,
+        "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "ryan",
+        "instructions": "Dry, sarcastic and a little smug.",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance with a stock CustomVoice timbre and style instruction."
+      }
+    },
+    "voicedesign": {
+      "service": "speech",
+      "variant": "voicedesign-1.7b",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 4515582468,
+        "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "design",
+        "instructions": "A warm, dry, slightly sarcastic friend in his early thirties.",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance with a natural-language voice description."
+      }
+    },
+    "base": {
+      "service": "speech",
+      "variant": "base-1.7b",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 4539584644,
+        "workload": "Original BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "reference",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
+      }
+    }
+  }
+}

@@ -1,0 +1,109 @@
+// Small-shape numeric + guard-row checks for production Qwen3-TTS template
+// bodies (BF16 linear epilogues, residual add, RMSNorm).
+
+kernel.decl @test_cast_bf16(%count: index) launch(%input: buffer, %output: buffer, %count: index)
+kernel.decl @test_linear_plain(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_linear_guard(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_linear_residual(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_rmsnorm_8(%tokens: index) launch(%input: buffer, %weight: buffer, %output: buffer, %tokens: index)
+
+check.case public @linear_plain_numeric {
+  %x_f = check.file.read.npy path("fixtures/linear_small_input.npy") : tensor<5x9xf32>
+  %w_f = check.file.read.npy path("fixtures/linear_small_weight.npy") : tensor<7x9xf32>
+  %b_f = check.file.read.npy path("fixtures/linear_small_bias.npy") : tensor<7xf32>
+  %a_f = check.file.read.npy path("fixtures/linear_small_aux.npy") : tensor<5x7xf32>
+  %e_f = check.file.read.npy path("fixtures/linear_small_expected_plain.npy") : tensor<5x7xf32>
+  %x = check.generate.fill value(0.0) : tensor<5x9xbf16>
+  %w = check.generate.fill value(0.0) : tensor<7x9xbf16>
+  %b = check.generate.fill value(0.0) : tensor<7xbf16>
+  %a = check.generate.fill value(0.0) : tensor<5x7xbf16>
+  %out = check.generate.fill value(0.0) : tensor<5x7xbf16>
+  %exp = check.generate.fill value(0.0) : tensor<5x7xbf16>
+  %c45 = check.literal value(45) : index
+  %c63 = check.literal value(63) : index
+  %c7 = check.literal value(7) : index
+  %c35 = check.literal value(35) : index
+  %tokens = check.literal value(5) : index
+  kernel.launch @test_cast_bf16[%c45](%x_f, %x, %c45) : [index](tensor<5x9xf32>, tensor<5x9xbf16>, index)
+  kernel.launch @test_cast_bf16[%c63](%w_f, %w, %c63) : [index](tensor<7x9xf32>, tensor<7x9xbf16>, index)
+  kernel.launch @test_cast_bf16[%c7](%b_f, %b, %c7) : [index](tensor<7xf32>, tensor<7xbf16>, index)
+  kernel.launch @test_cast_bf16[%c35](%a_f, %a, %c35) : [index](tensor<5x7xf32>, tensor<5x7xbf16>, index)
+  kernel.launch @test_cast_bf16[%c35](%e_f, %exp, %c35) : [index](tensor<5x7xf32>, tensor<5x7xbf16>, index)
+  kernel.launch @test_linear_plain[%tokens](%x, %w, %b, %a, %out, %tokens) : [index](tensor<5x9xbf16>, tensor<7x9xbf16>, tensor<7xbf16>, tensor<5x7xbf16>, tensor<5x7xbf16>, index)
+  check.expect.approximate actual(%out) expected(%exp) atol(0.02) rtol(0.02) nan(different) : tensor<5x7xbf16>, tensor<5x7xbf16>
+  check.return
+}
+
+check.case public @linear_residual_numeric {
+  %x_f = check.file.read.npy path("fixtures/linear_small_input.npy") : tensor<5x9xf32>
+  %w_f = check.file.read.npy path("fixtures/linear_small_weight.npy") : tensor<7x9xf32>
+  %b_f = check.file.read.npy path("fixtures/linear_small_bias.npy") : tensor<7xf32>
+  %a_f = check.file.read.npy path("fixtures/linear_small_aux.npy") : tensor<5x7xf32>
+  %e_f = check.file.read.npy path("fixtures/linear_small_expected_residual.npy") : tensor<5x7xf32>
+  %x = check.generate.fill value(0.0) : tensor<5x9xbf16>
+  %w = check.generate.fill value(0.0) : tensor<7x9xbf16>
+  %b = check.generate.fill value(0.0) : tensor<7xbf16>
+  %a = check.generate.fill value(0.0) : tensor<5x7xbf16>
+  %out = check.generate.fill value(0.0) : tensor<5x7xbf16>
+  %exp = check.generate.fill value(0.0) : tensor<5x7xbf16>
+  %c45 = check.literal value(45) : index
+  %c63 = check.literal value(63) : index
+  %c7 = check.literal value(7) : index
+  %c35 = check.literal value(35) : index
+  %tokens = check.literal value(5) : index
+  kernel.launch @test_cast_bf16[%c45](%x_f, %x, %c45) : [index](tensor<5x9xf32>, tensor<5x9xbf16>, index)
+  kernel.launch @test_cast_bf16[%c63](%w_f, %w, %c63) : [index](tensor<7x9xf32>, tensor<7x9xbf16>, index)
+  kernel.launch @test_cast_bf16[%c7](%b_f, %b, %c7) : [index](tensor<7xf32>, tensor<7xbf16>, index)
+  kernel.launch @test_cast_bf16[%c35](%a_f, %a, %c35) : [index](tensor<5x7xf32>, tensor<5x7xbf16>, index)
+  kernel.launch @test_cast_bf16[%c35](%e_f, %exp, %c35) : [index](tensor<5x7xf32>, tensor<5x7xbf16>, index)
+  kernel.launch @test_linear_residual[%tokens](%x, %w, %b, %a, %out, %tokens) : [index](tensor<5x9xbf16>, tensor<7x9xbf16>, tensor<7xbf16>, tensor<5x7xbf16>, tensor<5x7xbf16>, index)
+  check.expect.approximate actual(%out) expected(%exp) atol(0.02) rtol(0.02) nan(different) : tensor<5x7xbf16>, tensor<5x7xbf16>
+  check.return
+}
+
+check.case public @linear_guard_row {
+  %x_f = check.file.read.npy path("fixtures/linear_guard_input.npy") : tensor<1x9xf32>
+  %w_f = check.file.read.npy path("fixtures/linear_small_weight.npy") : tensor<7x9xf32>
+  %b_f = check.file.read.npy path("fixtures/linear_small_bias.npy") : tensor<7xf32>
+  %i_f = check.file.read.npy path("fixtures/linear_guard_init.npy") : tensor<3x7xf32>
+  %e_f = check.file.read.npy path("fixtures/linear_guard_expected.npy") : tensor<3x7xf32>
+  %x = check.generate.fill value(0.0) : tensor<1x9xbf16>
+  %w = check.generate.fill value(0.0) : tensor<7x9xbf16>
+  %b = check.generate.fill value(0.0) : tensor<7xbf16>
+  %out = check.generate.fill value(0.0) : tensor<3x7xbf16>
+  %exp = check.generate.fill value(0.0) : tensor<3x7xbf16>
+  %c9 = check.literal value(9) : index
+  %c63 = check.literal value(63) : index
+  %c7 = check.literal value(7) : index
+  %c21 = check.literal value(21) : index
+  %tokens = check.literal value(1) : index
+  kernel.launch @test_cast_bf16[%c9](%x_f, %x, %c9) : [index](tensor<1x9xf32>, tensor<1x9xbf16>, index)
+  kernel.launch @test_cast_bf16[%c63](%w_f, %w, %c63) : [index](tensor<7x9xf32>, tensor<7x9xbf16>, index)
+  kernel.launch @test_cast_bf16[%c7](%b_f, %b, %c7) : [index](tensor<7xf32>, tensor<7xbf16>, index)
+  kernel.launch @test_cast_bf16[%c21](%i_f, %out, %c21) : [index](tensor<3x7xf32>, tensor<3x7xbf16>, index)
+  kernel.launch @test_cast_bf16[%c21](%e_f, %exp, %c21) : [index](tensor<3x7xf32>, tensor<3x7xbf16>, index)
+  kernel.launch @test_linear_guard[%tokens](%x, %w, %b, %x, %out, %tokens) : [index](tensor<1x9xbf16>, tensor<7x9xbf16>, tensor<7xbf16>, tensor<1x9xbf16>, tensor<3x7xbf16>, index)
+  check.expect.approximate actual(%out) expected(%exp) atol(0.02) rtol(0.02) nan(different) : tensor<3x7xbf16>, tensor<3x7xbf16>
+  check.return
+}
+
+check.case public @rmsnorm_small_guard {
+  %x_f = check.file.read.npy path("fixtures/rmsnorm_small_input.npy") : tensor<4x8xf32>
+  %w_f = check.file.read.npy path("fixtures/rmsnorm_small_weight.npy") : tensor<8xf32>
+  %i_f = check.file.read.npy path("fixtures/rmsnorm_small_init.npy") : tensor<4x8xf32>
+  %e_f = check.file.read.npy path("fixtures/rmsnorm_small_expected.npy") : tensor<4x8xf32>
+  %x = check.generate.fill value(0.0) : tensor<4x8xbf16>
+  %w = check.generate.fill value(0.0) : tensor<8xbf16>
+  %out = check.generate.fill value(0.0) : tensor<4x8xbf16>
+  %exp = check.generate.fill value(0.0) : tensor<4x8xbf16>
+  %c32 = check.literal value(32) : index
+  %c8 = check.literal value(8) : index
+  %tokens = check.literal value(3) : index
+  kernel.launch @test_cast_bf16[%c32](%x_f, %x, %c32) : [index](tensor<4x8xf32>, tensor<4x8xbf16>, index)
+  kernel.launch @test_cast_bf16[%c8](%w_f, %w, %c8) : [index](tensor<8xf32>, tensor<8xbf16>, index)
+  kernel.launch @test_cast_bf16[%c32](%i_f, %out, %c32) : [index](tensor<4x8xf32>, tensor<4x8xbf16>, index)
+  kernel.launch @test_cast_bf16[%c32](%e_f, %exp, %c32) : [index](tensor<4x8xf32>, tensor<4x8xbf16>, index)
+  kernel.launch @test_rmsnorm_8[%tokens](%x, %w, %out, %tokens) : [index](tensor<4x8xbf16>, tensor<8xbf16>, tensor<4x8xbf16>, index)
+  check.expect.approximate actual(%out) expected(%exp) atol(0.02) rtol(0.02) nan(different) : tensor<4x8xbf16>, tensor<4x8xbf16>
+  check.return
+}

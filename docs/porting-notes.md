@@ -1,74 +1,569 @@
 # Qwen3-TTS-12Hz porting notes
 
-Status: **scaffold** (2026-12-25). Checkpoint identities are recorded below
-at tee-up; the numerical contract, architecture notes, validation record, and
-remaining limits are to be filled in by the porting agent per
-`sources/media-hub/docs/goals/qwen3-tts-port.md` and
-`sources/media-hub/docs/guides/model-implementation-guide.md`.
+Status: **1.7B CustomVoice, VoiceDesign and Base (x-vector clone) implemented,
+validated, and served on gfx11 + x86:avx2 CPU** (2026-12-25). Human listening
+bake-off packet is delivered for V4; the final companion-voice choice remains a
+human/lead decision (see §Validation record).
 
-## Checkpoint identity
+## Checkpoint identity and archive
 
-All repos Apache-2.0, ungated (checked 2026-12-25). Each model repo contains
-`model.safetensors` (the TTS model) and `speech_tokenizer/` codec weights plus
-tokenizer files; `Qwen3-TTS-Tokenizer-12Hz` is the standalone 12 Hz speech
-tokenizer.
+All six checkpoints are Apache-2.0 and ungated (verified 2026-12-25). Each
+model repo contains `model.safetensors` (TTS talker + code predictor + speech
+tokenizer config, and for Base also the ECAPA-TDNN speaker encoder) and
+`speech_tokenizer/model.safetensors` (codec decoder). The standalone 12 Hz
+speech tokenizer repo contains only the codec reference checkpoint.
 
-| HF repo | revision | total size (approx) |
-| --- | --- | ---: |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | `0c0e3051f131929182e2c023b9537f8b1c68adfe` | 4.52 GB |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | 4.52 GB |
-| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | 4.54 GB |
-| `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | 2.50 GB |
-| `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | 2.52 GB |
-| `Qwen/Qwen3-TTS-Tokenizer-12Hz` | `7dd38ad4e9bad454aae9cd937d0cd577604fe229` | 0.68 GB |
+| HF repo | revision | archive path (read-only) | checksums |
+| --- | --- | --- | --- |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | `0c0e3051f131929182e2c023b9537f8b1c68adfe` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice/0c0e3051f131929182e2c023b9537f8b1c68adfe/` | `Qwen__Qwen3-TTS-12Hz-1.7B-CustomVoice__0c0e3051.sha256` |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign/5ecdb67327fd37bb2e042aab12ff7391903235d3/` | `Qwen__Qwen3-TTS-12Hz-1.7B-VoiceDesign__5ecdb673.sha256` |
+| `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-12Hz-1.7B-Base/fd4b254389122332181a7c3db7f27e918eec64e3/` | `Qwen__Qwen3-TTS-12Hz-1.7B-Base__fd4b2543.sha256` |
+| `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice/85e237c12c027371202489a0ec509ded67b5e4b5/` | `Qwen__Qwen3-TTS-12Hz-0.6B-CustomVoice__85e237c1.sha256` |
+| `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-12Hz-0.6B-Base/5d83992436eae1d760afd27aff78a71d676296fc/` | `Qwen__Qwen3-TTS-12Hz-0.6B-Base__5d839924.sha256` |
+| `Qwen/Qwen3-TTS-Tokenizer-12Hz` | `7dd38ad4e9bad454aae9cd937d0cd577604fe229` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-Tokenizer-12Hz/7dd38ad4e9bad454aae9cd937d0cd577604fe229/` | `Qwen__Qwen3-TTS-Tokenizer-12Hz__7dd38ad4.sha256` |
 
-- 1.7B repos: `model.safetensors` ~3.83 GB + `speech_tokenizer/model.safetensors`
-  ~682 MB + tokenizer/config files. 0.6B repos: `model.safetensors` ~1.81 GB +
-  `speech_tokenizer/model.safetensors` ~682 MB.
-- Publisher sample rates/format: 12 Hz speech tokenizer (Qwen3-TTS-Tokenizer-12Hz);
-  output 24 kHz mono PCM target for the hub speech service.
-- Publisher release: 2026-01-22, 0.6B/1.7B, 10 languages (Chinese, English,
-  Japanese, Korean, German, French, Russian, Portuguese, Spanish, Italian),
-  variants Base (3 s voice clone), CustomVoice (9 premium timbres + style
-  instructions), VoiceDesign (description-based voice design); streaming
-  generation claimed down to ~97 ms end-to-end latency.
-- Reference code to inspect: `QwenLM/Qwen3-TTS` (GitHub), `qwen-tts` package,
-  Qwen3-TTS Technical Report (arXiv 2601.15621), HF model cards, upstream
-  transformers implementation.
-- Weights/tokenizer are not committed here; HF cache population is managed by
-  the human; archive read-only copy + manifest/checksums + `docs/setup.md`
-  provenance are to be completed by the porting agent. Verify exact
-  revisions, file lists, sizes, and sha256 before implementation.
+All six archive directories were verified to have zero writable files; records
+for all six are in `/archive/manifests/assets.jsonl`, with per-file checksums in
+`/archive/manifests/checksums/`. Provenance is also recorded in the workspace
+`docs/setup.md` and `workspace.toml`.
+
+- **Tokenizer asset:** `tokenizer.json` is sourced from the publisher's
+  converted sibling `Qwen/Qwen3-ASR-1.7B-hf` @
+  `bcd2b5b7f32b480ab5790554cfa8347f246a14f3` (sha256
+  `fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05`),
+  because the original TTS snapshot has `vocab.json`/`merges.txt` but no
+  `tokenizer.json` required by Loom's `huggingface-json` loader. The vocab and
+  merges are identical to the TTS tokenizer for all prompt templates; the
+  only differences are unused `<|audio_pad|>` ID 151675 and extra ASR tokens
+  ≥151676. Prompt IDs for English, Chinese, punctuation/digits and emoji text
+  were verified token-exact against the pinned HF `AutoTokenizer`.
+- **Reference stack (V1 oracle):** upstream `QwenLM/Qwen3-TTS` (`qwen_tts`)
+  clone in git-ignored scratch; Python 3.12 oracle venv with PyTorch 2.16.0
+  CPU, transformers 4.57.3, librosa. No weights are committed to this repo.
+- **Base reference clip:** `voice/base/reference.wav` is a 59,520-frame
+  (2.48 s) 24 kHz mono PCM16 utterance generated by this port's CustomVoice
+  model (model output, no third-party recording); it is the Base card's
+  default cloned voice and the V3/V4 reproducible reference fixture.
 
 ## Numerical contract
 
-To be written by the porting agent before kernels: 12 Hz speech tokenizer
-(codec encoder/decoder + waveform generation), Qwen3-based TTS transformer
-over text+codec tokens, codebook layout, prompt/instruction templates,
-voice-clone prompt construction (ref audio + ref text; `create_voice_clone_prompt`
-/ `x_vector_only_mode`), speaker list, sampling/seed behavior, max text
-length, streaming vs non-streaming generation, dtype/precision, block/frame
-geometry, and expected 24 kHz mono PCM output.
+The contract was pinned from `scratch/Qwen3-TTS/qwen_tts/core/models/
+modeling_qwen3_tts.py` (`Qwen3TTSModel`), `qwen_tts/inference/
+qwen3_tts_model.py` and each checkpoint's `config.json`, then implemented and
+checked per stage. All weights and talker/code-predictor activations are native
+BF16; projections accumulate in F32 and round to BF16; layernorms and softmax
+statistics are F32; no quantization was introduced.
 
-## Package architecture
+### Prompt templates and tokenizer
 
-Planned: `model.json` speech card (origins, programs, variants, presets,
-voices/conditioning), `program/model/` kernels + commands,
-`program/service/speech/` ABI 2 prepare/control/voice programs, `test/`
-kernel unit checks + bake-off/smoke/boundary/bench scripts, `tools/`
-checkpoint verification. None of these are implemented yet.
+- Assistant text template:
+  `<|im_start|>assistant\n{text}<|im_end|>\n<|im_start|>assistant\n`
+  (token IDs checked: starts `151644, 77091, 198`; ends
+  `151645, 198, 151644, 77091, 198`). Text portion = tokens
+  `[3:-5]` (`text_count = main_count - 8`).
+- Optional instruction template:
+  `<|im_start|>user\n{instructions}<|im_end|>\n`.
+- Input limits: 1–4096 UTF-8 bytes text; ≤1024 UTF-8 bytes instructions
+  (VoiceDesign requires non-empty instructions; CustomVoice accepts empty;
+  Base rejects instructions). Prompt token bound 768; talker context capacity
+  1024; max generated frames `min(512, 1024 - prompt_tokens)`.
+- Main prompt embedding sequence (non-streaming mode):
+  1. instruction text tokens (if any), projected by the talker
+     `text_projection` MLP (`linear_fc1` 2048→2048 + SiLU → `linear_fc2`
+     2048→2048, both with bias; BF16);
+  2. role tokens `main[:3]` projected;
+  3. `codec_input_embedding[:, :-1]` added to `tts_pad` rows except the last
+     row gets `tts_bos`:
+     - language prefix: `[think_id=2154, think_bos=2156, language_id,
+       think_eos=2157]` for named languages (`English=2050, Chinese=2055,
+       German=2053, Spanish=2054, Japanese=2058, French=2061, Korean=2064,
+       Russian=2069, Italian=2070, Portuguese=2071`), or
+       `[nothink=2155, think_bos=2156, think_eos=2157]` for auto/no-language;
+     - speaker row: CustomVoice speaker token embedding row (`codec_embedding`
+       ID); VoiceDesign has no speaker row; Base inserts the 2048-dim ECAPA
+       x-vector as a pseudo-token;
+     - final codec rows `[codec_pad=2148, codec_bos=2149]`;
+  4. `[text_projection(main[3:-5]), tts_eos]` + `codec_pad` for each row;
+  5. final row `tts_pad + codec_bos`.
+  Every pair addition rounds to BF16 (`bf16_round(base + codec)`).
+- Stock CustomVoice speaker IDs: `serena=3066, vivian=3065, uncle_fu=3010,
+  ryan=3061, aiden=2861, ono_anna=2873, sohee=2864, eric=2875, dylan=2878,
+  vivian-zh=3065 (Chinese 2055), ryan-zh=3061 (Chinese 2055)`. VoiceDesign
+  uses language English (2050) for `design` and Chinese (2055) for
+  `design-zh`. Base uses auto language (3-token prefix).
+- Built-in voice recordings in the card are 46-byte one-sample 24 kHz mono
+  tag WAVs (`voice/custom/*.wav`, `voice/design/*.wav`) whose sample equals
+  `(index + 1) * 2048` in s16 (`(index+1)/16` normalized); the CPU voice
+  preparation validates the tag and returns the speaker/language/slot
+  descriptor. Arbitrary uploads are only allowed by the Base variant.
 
-## Validation record
+### Talker (Qwen3-1.7B TTS transformer)
 
-To be added with dated evidence: compile reports (gfx11 + x86:avx2, 0
-warnings/errors), unit + access sanitizer, isolated kernel benchmarks,
-full-model `loom-serve` speech tests on both targets (voices, upload,
-streaming blocks, EOF, long text/over-limit, disconnect/cancel, UTF-8/
-instructions), `loom-fetch` flow, TTFA p50/p95 on W7900, RTF, block cadence,
-peak memory, warmup, human listening/bake-off notes on companion lines.
+- 28 layers, hidden 2048, 16 query / 8 KV heads, head dim 128, GQA 2:1,
+  intermediate 6144, SwiGLU, RMSNorm eps 1e-6 (plain weight), RoPE theta
+  1,000,000 full 128 dims with rotate-half pairing `(i, i+64)`, BF16 KV cache
+  in cached rows; context capacity 1024, frames advance position from
+  `prompt_tokens + frame_index`.
+- Projections (all no bias): `q_proj 2048→2048`, `k_proj/v_proj 2048→1024`,
+  `o_proj 2048→2048`, `gate/up 2048→6144`, `down 6144→2048`; q/k head RMSNorm
+  128; final `talker.model.norm` 2048; `codec_head` 2048→3072.
+- Attention scoring matches eager BF16 PyTorch: F32 dot accumulation rounded
+  to BF16 (`dot_bf`), scaled by `1/sqrt(128)=0.08838834764831845` and rounded
+  to BF16 again; softmax in F32 with BF16-rounded probabilities; value
+  product in F32 rounded to BF16. RoPE cos/sin are F32 computed then BF16
+  rounded; products and sum are BF16 rounded like the HF expression.
+- Sampling (`tts_sample_talker`): greedy when seed is sentinel
+  `0xFFFFFFFFFFFFFFFF` (`-1` signed) — deterministic test mode; otherwise
+  top-k 50 / temperature 0.9 over talker logits. Suppression: IDs
+  `2048..3071` except EOS 2150 (`suppress_tokens` from the publisher config).
+  HF-style repetition penalty 1.05 over deduplicated talker history
+  (`history[0..frame]`, current token included) applies to talker logits only.
+  RNG is a counter-based Philox-4x32 stream keyed by request seed, frame and
+  code slot (per-request reproducible, independent of batch neighbors).
+  EOS is token 2150; `min_new_tokens`/`max_new_tokens` bound from the prompt
+  capacity.
 
-## Remaining limits
+### Code predictor and codec embeddings
 
-To be filled (initial known constraints: upstream-owned codec/LLM complexity;
-ABI 3 takes/persistent performances deferred upstream; `x86:scalar` compiler
-gap if still present).
+- 5 layers, hidden 1024, 16 query / 8 KV heads, head dim 128, intermediate
+  3072; RMSNorm eps 1e-6; same BF16 BF16-rounded attention/RoPE contract;
+  per-frame fresh KV positions 0..15 (the first two prefill tokens
+  `[past_hidden, codec_embedding(t_f)]` at positions 0,1; then 14 decode steps
+  at positions 2..15) overwrite the fixed 16-row per-frame window.
+- `small_to_mtp_projection` 2048→1024 with bias (linear_fc2 style), then 5
+  layers, final norm, 15 `lm_head.{0..14}` 1024→2048 no bias, one per
+  codebook 1..15. Predictor sampling is greedy in deterministic mode,
+  otherwise top-k 50 / temperature 0.9 with no repetition penalty/no
+  suppression; codes stored in `codes[frame*16 + slot]`.
+- Talker input for the next frame = BF16 sum of all 16 codec embeddings
+  (`talker.codec_embedding` for codebook 0 plus predictor
+  `codec_embedding.{0..14}` for codebooks 1..15) plus the `tts_pad` embedding
+  (non-streaming tail), rounded BF16. For frame 0 this is
+  `talker.codec_embedding[t_0] + predictor embeddings + tts_pad` (no trailing
+  text tokens because full-context/non-streaming mode keeps `tts_pad`).
+- Prompt past hidden = final normed last token of prefill hidden states.
+
+### Speech tokenizer / codec decoder (12 Hz, F32)
+
+- 16 codebooks of vocab 2048; each frame decodes to 1920 PCM samples at
+  24 kHz (80 ms per frame; 12.5 Hz effective token rate, called 12 Hz by the
+  publisher).
+- Decoder weights/activations are F32 (checkpoint speech tokenizer weights are
+  F32), channels-last internal layout: RVQ codebook accumulation (16×512),
+  pre-transformer projection 512→1024, 8-layer sliding-window transformer
+  (window 72/88 context geometry, RoPE fixed base), output projection
+  1024→512, pre-conv 512→1024 k3, ConvNeXt upsampling (two stages ×4 and ×2,
+  depthwise k7 + pointwise 4096→1024/1024→4096), SnakeBeta residual decoder
+  stack at channel widths 768/384/192/96, final 96→1 k7 conv readout.
+- Streaming decode block geometry: first decode emits 8 frames (0.64 s), each
+  later 16 native frames (1.28 s) with 72 frames of left context and maximum
+  window 88 frames; output block capacity 30,720 samples; feedback/output
+  capacity 16 + 30,720×4 = 122,896 bytes. Output is clamped to `[-1, 1]`,
+  converted to s16le PCM by the service with a -1 dBFS peak target; observed
+  peaks are well below clipping.
+- Decoder validation against the native F32 checkpoint decoder
+  (`Qwen3TTSTokenizer.from_pretrained`, default dtype) on the first 8 oracle
+  codec frames (15,360 samples): SNR **76.01 dB**, Pearson correlation
+  **0.999999988**, log-mel L1 0.00434 / RMSE 0.0717, STFT magnitude correlation
+  0.999999991 (the residual is mostly the s16 service feedback conversion).
+  Loading the wrapper with `dtype=torch.bfloat16` casts the codec decoder to
+  BF16 and gives ~33.27 dB/corr 0.999767 against our native-F32 decoder, so
+  the port keeps the checkpoint's native F32 decoder precision.
+
+### Base speaker encoder (ECAPA-TDNN)
+
+- Input: reference audio mixed to mono and resampled to 24 kHz F32 on the CPU
+  upload path (`speech_prepare_voice_v2`); supported length 0.085–20 s
+  (2,048–480,000 samples at 24 kHz; longer rejected) and up to 2 MiB decoded
+  original PCM bytes per ABI 2. 24 kHz mono inputs are bit-preserved; other
+  rates/channels use host channel averaging and linear interpolation (an
+  explicit approximation vs librosa resampling; oracle parity verified on
+  24 kHz mono).
+- Log-mel front end (F32 then BF16 cast): `n_fft=1024`, `win_length=1024`
+  periodic Hann, `hop=256`, reflect pad 384 samples, `center=False`,
+  magnitude STFT `sqrt(re^2+im^2+1e-9)`, 128 Slaney-normalized mel filters
+  (`fmin=0`, `fmax=12000`, `htk=False`), natural-log clamp at 1e-5; frames
+  `1 + floor((L - 256)/256)`. Direct DFT uses a precomputed 513×1024 twiddle
+  table (matching torch.stft F32 within 3.6e-6 max log-mel error in the Python
+  replica).
+- ECAPA-TDNN (BF16 weights/activations with F32 accumulation and BF16
+  rounding at layer outputs):
+  - block 0: conv1d 128→512 k5 dilation 1 reflect pad 2 + ReLU;
+  - blocks 1–3: SE-Res2Net(512→512, scale 8, k3, dilations 2/3/4, SE 128):
+    tdnn1 1×1 512→512 + ReLU → Res2Net 8×64 chunks (chunk0 identity, chunk1
+    conv+ReLU, chunks 2..7 add previous chunk then conv+ReLU, reflect same
+    padding) → tdnn2 1×1 + ReLU → SqueezeExcitation (time mean 512→128 ReLU
+    →512 sigmoid, multiply) + residual;
+  - MFA: concat blocks 1,2,3 outputs (1536 channels) → conv1d 1×1
+    1536→1536 + ReLU;
+  - ASP: mean/std over time of MFA → concat `[x, mean, std]` (4608) → tdnn
+    1×1 4608→128 + ReLU + tanh → conv 128→1536 → softmax over time per
+    channel → attentive mean/std (3072);
+  - final conv1d 1×1 3072→2048 → 2048-dim BF16 speaker embedding.
+- The embedding is written to the shared conditioning bank at slot offset
+  `slot * 8192` bytes (first 4096 bytes = 2048 BF16 values). Prompt assembly
+  reads it as the Base speaker pseudo-token. Reference audio is processed in
+  one upload stage call: host request state holds F32 PCM (up to 1.92 MB),
+  upload work payload carries header+PCM (batch input capacity raised to
+  4 MiB), and stream-row scratch holds mel/ECAPA intermediates (~43 MB of the
+  ~132 MB stream row).
+
+### Speech ABI 2 contract and command stages
+
+- `speech_prepare_v2` returns `request_capacity=2`, `batch_units=1`,
+  `input_stride=8192`, `conditioning_capacity=16*8192=131072`,
+  `stream_stride=kStreamBytes` (~132 MiB including 28 talker + 5 predictor KV
+  layers at 4 MiB each), `batch_input_capacity=4 MiB` (Base PCM upload work),
+  output/feedback capacity 122,896 bytes, block frames 30,720, 24 kHz mono,
+  voice capacity 16, voice audio capacity 2 MiB.
+- Five command stages: `qwen_tts_prefill`, `qwen_tts_predictor`,
+  `qwen_tts_talker`, `qwen_tts_decode`, and `qwen_tts_voice_upload` (tag
+  voices noop) or `qwen_tts_voice_upload_base` (Base ECAPA encoder + mel).
+  Predictor and talker single-token steps alternate with streaming codec
+  decode; work header is 16 int32 words (count, stage, row0/row1, tokens,
+  position, frame, flags, decode range, current token, extra, seed).
+- Request payload (8192 bytes): header 32 i32, main tokens at byte 128,
+  instruct tokens at 3200, ref tokens at 4224, codec prefix at 6272; Base
+  sets payload flag bit 0 (`base_speaker`) and stores voice slot.
+- Complete semantics: prefill returns sampled first token at feedback offset 0;
+  predictor/talker returns token; decode returns `(frame_position,
+  kOutputHeaderBytes=16, frame_count, complete)`; Base upload writes
+  conditioning and completes with zero waveform frames.
+- Deterministic and cross-target expectations: same input/seed on one target
+  produces bit-identical PCM; GPU vs CPU outputs are compared at the codec
+  token / normalized transcript level, with BF16 near-tie divergences
+  documented rather than hidden.
+
+## Package architecture and authoring notes
+
+- `program/model/commands.cxx` includes `talker.cxx` (includes `linear.cxx`),
+  `prefill.cxx`, `codec.cxx` and `base.cxx`; only `config.cxx` and
+  `commands.cxx` are declared as compile libraries, the rest are data
+  dependencies (duplicate kernel libraries were removed).
+- The original single-command pipeline was split into four runtime stages plus
+  upload to satisfy Loom's parameter-root nesting/contiguous-share rules:
+  shared parameter slices must be contiguous suffixes/prefixes with matching
+  relative offsets, and parameter query order defines stage layout. All 76
+  speaker-encoder tensors are queried in `qwen_tts_voice_upload_base` in the
+  checkpoint's canonical order; `prepare.cxx` registers the Base upload root
+  only when `tts.variant_type == 2`.
+- Stage kernels use fixed 1024-workgroup launch configurations and read
+  runtime token/position/frame counts from the 16-word work header (Loom
+  runtime-count dispatch lives inside kernels). Target-specific paths are
+  isolated (wave32 BF16 WMMA linear + decode flash-attention paths with
+  portable scalar/SIMD fallbacks; q/k/softmax/sample fallback kernels remain
+  in-tree as differential references).
+- `config.cxx` keeps variant config definitions separate from readers so card
+  overrides (`tts.variant_type`, `tts.model_size`) are materialized rather
+  than constant-folded.
+- Two authoring traps hit and fixed during bring-up: (a) `speech_prepare_work_v2`
+  only copied a 64-byte work header in `speech_prepare_batch_v2`, so Base upload
+  PCM was extended to copy the full work buffer; (b) a mel scratch layout bug
+  allocated only 256 bytes after the 130-float mel-frequency table, so window
+  initialization overwrote high mel filter frequencies; fixing the offset
+  changed Base x-vector correlation from 0.483 to 0.999998.
+
+## Validation record (2026-12-25)
+
+All validation ran on the workspace host (AMD Ryzen Threadripper 3970X,
+128 GiB RAM; Radeon PRO W7900 GPU 1 `0000:4c:00.0` under 204 W cap; GPU 1
+exclusive `gpu-lock` for GPU runs; CPU-only work outside the lock). GPU lock
+runs were recorded with owner `tts-port1`, bead `sw-tts-nlt.1`; `gpu-lock
+preflight` reported GPU 1 idle before runs. The workspace MOTD revision
+`cb4be2b369f99ee3b21342f072439c0e8afc5743473de88cd2c9cdb37b0dbe39` was read;
+CLI ack rejected agent name `tts-port1` because it contains a hyphen (workspace
+roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
+
+### V1 — reference-oracle numeric parity
+
+- **Tokenizer / prompt templates:** exact token IDs vs pinned HF tokenizer for
+  English, Chinese, punctuation/digits and emoji strings:
+  - `Hi there, you absolute muppet.` main IDs (16):
+    `[151644, 77091, 198, 13048, 1052, 11, 498, 10740, 296, 38836, 13, 151645, 198, 151644, 77091, 198]`;
+    instruction `Dry and sarcastic.` IDs (10):
+    `[151644, 872, 198, 85215, 323, 82267, 292, 13, 151645, 198]`.
+  - `tokenizer.json` asset verified byte/token-exact for these templates and
+    multilingual/emoji corpus; differences to the TTS vocab are only unused
+    `<|audio_pad|>` and ASR token IDs.
+- **Prompt/conditioning embeddings:** compared per-row against upstream
+  `talker.generate(inputs_embeds=...)` (`step0_inputs` array);
+  `tts_pad`, `codec` sums and all tested rows (role, codec prefix, speaker,
+  text/eos/pad) matched to BF16 rounding (row RMS error at or below s16
+  readback quantization ~0.0005; clip-scaled readback initially clipped row
+  17 at 8.0 before scaling was fixed, then matched). Base ECAPA x-vector
+  compared against `extract_speaker_embedding` on `voice/base/reference.wav`:
+  correlation **0.9999984**, RMSE **0.000684** (readback quantization step
+  ~0.00049; max diff 0.003906 ≈ 2 quantization steps), RMS 0.38187 vs 0.38190,
+  max abs 15.0625 both. Observation: every mel/ECAPA stage now matches; the
+  only remaining delta is BF16 accumulation-order/readback rounding.
+- **TTS transformer (greedy):** fixed case `Hi there, you absolute muppet.` +
+  instruct `Dry and sarcastic.`, speaker Ryan, language English, greedy with
+  `repetition_penalty=1.05`, `non_streaming_mode=True`, subtalker greedy.
+  Oracle prompt logits initial margin 18.875; first two generated frames
+  matched oracle exactly in all 16 codebooks (`[1995, 1159, 355, ...]`, frame 1
+  `[765, 566, 1713, ...]`). Divergence begins at a BF16 near-tie: frame 2
+  predictor codebook 3 oracle top-1/top-2 are 563 vs 277 with logit margin
+  0.125, where our F32-accumulation-order/BF16-rounding chose 277; later frames
+  cascade through different predictor codes. Oracle near-tie margins recorded:
+  frame 2 talker margin 0.125, frame 2 predictor cb2 margin 0.5625, cb3 margin
+  0.125; frame 3 talker margin 0.375. This is documented BF16 near-tie
+  agreement (exact match until first divergence; logit deltas at the tie are
+  below the 0.125 margin), not a structural mismatch.
+- **Codec decoder:** fixed 8-frame oracle codec token sequence (oracle
+  `codes_ns_pen105_g31[:8]`, 15,360 samples) decoded by the native F32
+  `Qwen3TTSTokenizer.from_pretrained` vs our `qwen_tts_decode`: SNR
+  **76.01 dB**, Pearson correlation **0.999999988**, max abs 1.57e-5,
+  RMSE 9.15e-6, log-mel L1 **0.00434**, log-mel RMSE 0.0717, STFT magnitude
+  correlation 0.999999991. `test/oracle_v1.py --model custom --ours-dir ...`
+  reports the wrapper-dtype (BF16 codec) comparison SNR 33.27 dB / corr
+  0.999767, which is the expected BF16 quantization difference; the native
+  checkpoint speech-tokenizer weights are F32 and our decoder preserves that
+  precision. Sample-exact equality is not expected (torch STFT/conv
+  accumulation order vs direct DFT/FMA accumulation and s16 feedback
+  conversion).
+- **Determinism:** same request/seed repeated on the same target returns
+  bit-identical PCM (verified in GPU and CPU smoke tests; greedy sentinel and
+  seeded paths; per-request Philox RNG).
+- **Cross-target parity:** GPU vs CPU same input/seed transcripts and token
+  outputs are recorded under V3; deterministic repeated outputs are bitwise
+  identical on each target. BF16 near-tie divergences (if any) are listed in
+  V3.
+
+### V2 — compile / ABI / format correctness
+
+- **Compile reports:** `test/run_compile_reports.py` imported
+  `commands.cxx`, `prepare.cxx`, `control.cxx`, `config.cxx` and compiled all
+  **131 kernel roots × 2 targets (x86:avx2 + amdgpu:gfx11-generic) + 7 control
+  roots on vm:core = 269/269 reports PASS, 0 warnings / 0 errors**.
+  `x86:scalar` fails with the documented LOWERING/034 gap (example:
+  `qwen_tts_dec_rmsnorm` `legalize-math requires a target math policy for
+  x86.scalar.core before legalizing vector.mulf`), the same accepted exception
+  as Qwen3-ASR; `x86:avx2` is the validated CPU target.
+- **Kernel unit tests:** `test/run_loom_unit.py` runs 4 cases in
+  `test/loom/kernels_test.loom` (BF16 linear plain/residual, guard-row linear,
+  guard-row RMSNorm against PyTorch BF16/F32 references) on `x86:avx2 task`
+  and `amdgpu://1`: CPU **4/4 PASS**; GPU **4/4 PASS**; GPU with
+  `--sanitizer=access` **4/4 PASS** (`scratch/loom-test`). CPU task HAL does
+  not accept the access-sanitizer runtime feature flags (`0x3`), so sanitizer
+  runs are GPU-only, matching the workspace precedent.
+- **GPU smoke (all variants, W7900):** feature complete:
+  - CustomVoice: ryan 71,040 frames (2.96 s), peak 14,892/32,767 (-6.85 dBFS),
+    mean 1.85; Chinese `vivian-zh` 55,680 frames (2.32 s), peak
+    15,149 (-6.71 dBFS); same seed bit-identical; model metadata/ready pass.
+  - VoiceDesign: design 61,440 frames (2.56 s), peak 15,843 (-6.33 dBFS);
+    same seed bit-identical; empty instructions HTTP 400.
+  - Base: reference 82,560 frames (3.44 s), peak 21,568 (-3.63 dBFS), mean
+    -0.05; uploaded clone 34,560 frames (1.44 s), peak 12,870; upload/remove
+    ABI round-trip pass; same seed bit-identical.
+  All outputs pass 24 kHz mono PCM16 geometry, non-empty, peak ≤ -1 dBFS, no
+  clipping, no DC offset, non-silent leading/trailing checks.
+- **GPU boundary, cancellation, capacity, upload (all variants PASS):**
+  - CustomVoice: empty text / overlong 4097-byte text / 1025-byte instructions
+    / unknown voice / speed 2.0 / missing response_format rejected with 400 or
+    404 without harming readiness; short synthesis and UTF-8/emoji/multilingual
+    text HTTP 200; near-cap long reply (40.0 s; greedy hit the 512-frame cap
+    safely after the max-frame enforcement fix); mid-stream disconnect after
+    326 ms recovered and subsequent synthesis passed.
+  - VoiceDesign: same rejections plus empty description HTTP 400; short and
+    UTF-8/emoji text synthesis; disconnect at 323 ms and recovery pass.
+  - Base: rejects style instructions (HTTP 400); UTF-8/emoji text; near-cap
+    long reference reply 36.0 s; disconnect/recovery; voice capacity exhausted
+    after 15 uploaded voices + card `reference` (HTTP 503); duplicate ID 409;
+    remove/reuse slot and oversized (>20 s) reference rejected while model
+    stays ready.
+  - Output files checked for each smoke clip: 24 kHz mono PCM16, non-empty,
+    peak ≤ -1 dBFS, no clipping, no DC offset, non-silent lead/tail reported
+    (lead ~30–480 ms, tail ~16–123 ms).
+- **CPU smoke + boundary (x86:avx2 task, fixed pool, outside GPU lock):**
+  - CustomVoice smoke: ryan 67,200 frames (2.80 s), peak 14,815/32,767
+    (-6.89 dBFS), mean 3.26; vivian-zh Chinese 53,760 frames (2.24 s), peak
+    14,187; repeated same-seed PCM bit-identical; parameters ready.
+  - VoiceDesign smoke: design 57,600 frames (2.40 s), peak 15,806; same-seed
+    bit-identical; empty instructions HTTP 400.
+  - Base smoke: reference 71,040 frames (2.96 s), peak 16,381; uploaded clone
+    44,160 frames (1.84 s), peak 15,633; upload/remove round-trip.
+  - CustomVoice boundary: all rejection cases, short synthesis, UTF-8/emoji
+    multilingual text (4.00 s with seed 1234), mid-stream disconnect at
+    8,465 ms (32 bytes read), recovery synthesis, all pass; output geometry
+    contract checks pass.
+- **Card / `loom-fetch`:** card imports cleanly; direct local serving verified
+  for all three presets. `loom-fetch model.json --preset custom
+  --materialize=share --origin=checkpoint_custom=... --origin=tokenizer=...
+  --output=scratch/fetched-custom` materialized 27 files (programs copied,
+  pinned weights/tokenizer shared) with estimated memory 4.2 GiB; serving
+  verified below.
+
+### V3 — ASR loop-back
+
+- **Setup:** `test/tts_cases.json` v1, 28 cases: 8 companion quips
+  (`custom_quip`), 6 numbers/dates/names/abbreviations/punctuation/
+  contractions (`numbers_dates_names`), 6 style/emotion CustomVoice +
+  VoiceDesign (`style_emotion`), 3 long bounded replies (CustomVoice,
+  VoiceDesign, Base), 3 Base x-vector clone lines, 2 Chinese lines. All cases
+  use deterministic seed `0` (per-target bitwise repeatable; GPU/CPU seeded
+  run below). ASR: pinned `Qwen/Qwen3-ASR-1.7B` Loom package
+  (`sources/qwen3-asr-loom`, GPU preset `default` for the full GPU run; CPU
+  preset for the CPU subset), transcriptions forced English for English and
+  Chinese for the Chinese cases. Normalization: NFKC casefold, punctuation/
+  symbols removed (CJK split per character, so Chinese WER is CER), word
+  numbers/common currencies/dates/times/ordinals/abbreviations normalized,
+  disfluencies (`mm/hmm/uh/um`) elided; raw transcripts retained in the report.
+- **GPU full manifest result (28/28, `scratch/asr-loop/asr_gpu.json`):**
+  - clean English companion quips: 8 cases, 70 normalized words, **0 edits,
+    WER 0.0000** (gate ≤0.05 PASS);
+  - Base clone + long bounded + style/emotion (stressed set): 12 cases, 189
+    words, 2 edits, **WER 0.0106** (gate ≤0.08 PASS);
+  - non-English Chinese: 2 lines, 32 character tokens, 0 edits, **CER 0.0000**;
+  - numbers/dates/names **review set** (6 cases, 57 words, 13 edits,
+    WER 0.2281) — kept separate per the V3 rule that ASR discrepancies on
+    numbers/names go to review, with every >10% line listed below;
+  - all-cases aggregate (including review set): 15/348 edits, WER 0.0431.
+  - Zero empty transcripts, zero repeat loops, zero truncation-ratio
+    failures (min hyp/ref word ratio 1.0); every clip had valid 24 kHz mono
+    PCM16 geometry, no clipping, peaks 12,062–25,619/32,767; durations
+    2.64–17.60 s; GPU synth RTF measured from per-case client synthesis time
+    median 1.21 (quips) to 2.27 (long bounded).
+- **Review lines (>10% WER):**
+  - `num_02` "The code is 7-4-9-2, extension 305." → "The code is seven four
+    nine zero Pross Extensions three o five." WER 1.0. Investigation: prompt
+    tokens verified identical to HF (`/tokenize` exact); V1 oracle greedy for
+    the same text is clean ("The code is seven four nine two. Extension three
+    zero five."); our port matches frame0 all 16 codebooks and frame1
+    predictor codebooks 1–3, then takes the near-tie alternate at predictor
+    cb4/frame1 (oracle top-1 195 vs our 491, oracle margin **0.25**); the
+    divergence cascades through the talker's codec-embedding feedback. This
+    is the documented BF16 near-tie trajectory sensitivity, not a tokenizer
+    or prompt bug. Seed sensitivity diagnostic (0,1,7,1234,greedy) shows
+    similar variance on this digit-string line (e.g., seed 1234 gives "seven
+    four nine four. Extension three hundred five.", WER 0.167), which is why
+    it remains in the review set.
+  - `num_03` "It's 12:45 p.m., not 12:45 a.m. ..." → duplicated "P.M." token;
+    WER 0.167. `num_04` "Use HTTPS, not HTTP; it's 2026." → "Use HTTP/1.1, not
+    HTTP/2. It's pointy twenty-six." WER 0.833 (acronym pronunciation/ASR
+    review). `base_03` "$42.50" → "four two pay ..." WER 0.167. `num_01`
+    (dates/currency/Dr.) is normalized to exact WER 0 after
+    abbreviation/currency/ordinal normalization.
+- **Cross-target parity (CPU subset, outside GPU lock; `scratch/cpu-v3/asr_cpu.json`):**
+  ran `quip_08`, `style_06`, `base_02`, `zh_02` with CPU TTS variants
+  (`--device=task --pool_backing=fixed`, `x86:avx2`) and CPU ASR preset:
+  all 4 cases passed with **0 edits, WER/CER 0.0** (42 tokens: 1 clean, 2
+  stressed, 1 non-English). Normalized transcripts match the GPU run line for
+  line (4/4; raw punctuation differs on `style_06` only). CPU synthesis times
+  were 45.08–97.23 s for 2.24–4.00 s of audio (**RTF 20.13–26.44**, mean 23.57),
+  confirming CPU is the correctness/reference target while GPU is the
+  interactive target. Same-seed repeats remain bit-identical within each
+  target; cross-target float ordering can change duration/decoding slightly
+  (e.g., `quip_08` 3.36 s GPU vs 3.92 s CPU) while normalized text is equal.
+
+### V4 — human listening / voice bake-off
+
+Packet generator: `test/bakeoff_tts.py` writes WAVs, a blind manifest, a
+separate answer key and a listening-notes template. **Packet generated
+2026-12-25 under `gpu-lock` (owner `tts-port1`, mode functional) at
+`/home/stella/media-hub-ws/scratch/bakeoff/`:**
+
+- `wav/` — **35 clips**, valid 24 kHz mono PCM16, 2.4–23.6 s, peaks
+  12,017–26,507/32,767, no clipping; manifest hashes and durations verified
+  (35 unique blind IDs, answer-key coverage 35/35).
+- `manifest.json` — randomized blind listening order with line/text/duration/
+  SHA-256 only.
+- `answer_key.json` — mapping to group, voice/label, wire voice, settings,
+  instructions, seed (read after rating).
+- `listening_notes.md` — 1–5 naturalness/persona/style/artifacts/long-
+  stability table plus pairwise/overall preference questions and a final
+  recommended-settings field.
+
+Coverage: all 9 CustomVoice speakers on the dry quip (9 clips); companion line
+variety banter/calm/excited/long on Ryan/Serena (7 clips, 16 total
+`custom-1.7b`); 4 VoiceDesign descriptions (dry male, warm female,
+expressive, calm male) across quip/banter/calm/excited/long (10 total
+`voicedesign-1.7b`); Base x-vector reference clone quip/banter/calm/long
+(4 total `base-1.7b`); Pocket TTS bring-up baseline `kyutai/pocket-tts`
+voice `alba` on the 5 core lines (5 total `pocket-tts-baseline`, served from
+`cache/loom/pocket-tts` preset `streaming` on `amdgpu://1`). Pocket TTS could
+not serve on `--device=task` here due to its own `TARGET/001` AVX2
+target-low contract gap; the baseline packet used its GPU server.
+
+**Provisional recommended companion voice settings** (until the human rates
+the blind packet): CustomVoice preset `custom`, voice `ryan`, instructions
+`"Dry and sarcastic."` for dry banter (or `serena` with `"Playful, teasing
+and a little smug."` for warmer banter), seed `0` for deterministic output
+(`0xFFFFFFFFFFFFFFFF` for greedy tests); alternative fresh timbre preset
+`voicedesign`, voice `design`, instructions
+`"A dry, deadpan, sarcastic middle-aged man with a low voice."` (or the warm
+female description). Final choice and listener name are intentionally left
+to lead/human in `listening_notes.md`; the porting agent does not
+self-certify niceness.
+
+### V5 — performance
+
+Measured on the idle W7900 GPU 1 under `gpu-lock` (owner `tts-port1`, bead
+`sw-tts-nlt.1`, mode `benchmark`, preflight clean, 204 W power cap);
+`test/bench_tts.py --url http://127.0.0.1:18260 --preset custom --cases
+short,medium --warm-repeats 5 --cold --json-out scratch/bench_gpu_sm.json`.
+Concurrency 1, elastic pool `--memory_bytes=10gib`; pooled primary parameters
+reported `reserved_bytes = committed_bytes = 4,289,605,632` (~4.0 GiB) for
+the 1.7B CustomVoice card at steady state (weights are ~4.52 GB on disk).
+
+| Case (CustomVoice, seed 0) | Audio | Cold TTFA | Warm TTFA p50 / p95 | Cold total | Warm total p50 | Warm RTF p50 | HTTP chunks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| short (11-word quip, ryan/dry sarcastic) | 5.28 s (63,360 frames) | 360.0 ms | 372.5 / 375.0 ms | 7.05 s | 7.28 s | 1.383 | 5 |
+| medium (21-word banter, serena/playful) | 8.08 s (96,960 frames) | 380.7 ms | 381.9 / 383.6 ms | 14.47 s | 14.45 s | 1.789 | 7 |
+| long (42-word reply, ryan/dry conversational, `scratch/bench_gpu_long.json`) | 21.92 s (526,080 frames) | 373.5 ms | 392.4 / 392.4 ms | 51.87 s | 52.34 s | 2.388 | 18 |
+
+- Block cadence observed by the client: first audio chunk is 8 frames
+  (0.64 s), subsequent chunks 16 frames (1.28 s), final tail shortened;
+  arrival times for the 5-chunk short case were 0.364, 1.336, 2.807, 4.841,
+  7.146 s, i.e. TTFA meets the ≤500 ms p50 hub budget on both short and
+  medium inputs, while steady-state decode chunks currently accumulate longer
+  wall intervals as the 72-frame left-context decode window grows (long RTF is
+  recorded below). This is truthful streaming behavior: first audio is
+  delivered early, but total synthesis is not yet real-time on the unoptimized
+  codec-decoder recompute path.
+- Cancellation: mid-stream disconnect after 323–328 ms (after 32 bytes read)
+  recovers server health and subsequent synthesis in GPU boundary tests (all
+  variants); the accepted batch retires and the row is reusable.
+- First-audio block geometry matches the ABI contract exactly: blocks are
+  8, 16, 16, ... tokenizer frames (15,360 then 30,720 samples at 24 kHz),
+  bounded by output capacity 30,720 frames.
+- Long benchmark command: `test/bench_tts.py --url ... --preset custom
+  --cases long --warm-repeats 1 --cold --json-out scratch/bench_gpu_long.json`.
+  The 18-chunk long run had the same 8/16-frame geometry (0.64 s then 1.28 s
+  blocks, 0.8 s tail); chunk arrival intervals grew from ~1.03 s to ~3.48 s
+  as the 72-frame codec left-context decode window grew.
+- **CPU RTF (x86:avx2 task, fixed pool):** measured from the V3 CPU subset
+  above at **20.13–26.44** (mean 23.57) for 2.24–4.00 s clips; CPU is
+  correctness/reference and not real-time. No CPU latency budget is claimed.
+- **Memory:** steady-state pooled primary parameters on GPU reserve/commit
+  **4,289,605,632 B (~4.0 GiB)** for CustomVoice 1.7B; card weights are
+  ~4.52 GB on disk (`weights_bytes` in `model.json`).
+
+## Remaining limits and follow-ups
+
+- **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript
+  field; implemented `x_vector_only_mode`. A future ABI extension or upload
+  option should carry reference text plus codec-encoder reference codes for
+  ICL quality; the x-vector path is already working and validated.
+- **0.6B CustomVoice/Base** checkpoints are archived but no 0.6B variant/preset
+  is implemented (model_size config exists; geometry/talker variants would be
+  a follow-up).
+- **`x86:scalar`** compiler math-policy gap LOWERING/034 confirmed; `x86:avx2`
+  is the supported CPU reference.
+- **Human listening** (V4) and final companion voice choice pending; Pocket
+  TTS bring-up remains fallback until the bake-off is rated.
+- **Long-context/streaming text:** v0 uses full-context non-streaming prompt
+  assembly with hub phrase chunks; true text-token streaming / ABI 3 takes
+  are future upstream work. Max prompt 768 tokens / context 1024 frames.
+- **Greedy BF16 near-ties:** exact oracle token prefix matches until recorded
+  near-tie margins; `docs/porting-notes.md` records each divergence; seeded
+  production synthesis is not affected in determinism (same target bitwise).
+- **Base upload resampler:** linear interpolation for non-24 kHz input is a
+  documented approximation; 24 kHz mono path is exact and preferred.
+- **Codec parity** is 76.01 dB SNR / 0.999999988 correlation against the
+  native F32 reference decoder (log-mel L1 0.00434), not sample-exact;
+  improving decoder accumulation/FFT order would be optional optimization,
+  not a correctness gate. The oracle's BF16 wrapper path reports 33.27 dB
+  because it casts the codec weights to BF16; the port preserves the F32
+  speech-tokenizer checkpoint precision.
+- **Kokoro-82M** light fallback remains a separate follow-up bead; not
+  evaluated here.
