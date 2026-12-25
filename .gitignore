@@ -1,0 +1,22 @@
+# Local artifacts and checkpoint/weight files are never tracked.
+/parameter/
+/models/
+/checkpoints/
+/asset/
+/scratch/
+/served/
+/*.safetensors
+/*.gguf
+/*.bin
+/*.pt
+/*.pth
+/tokenizer.json
+/tokenizer_config.json
+/vocab.json
+/merges.txt
+/chat_template.json
+/chat_template.jinja
+/.loom-*/
+*.loombc
+__pycache__/
+*.pyc

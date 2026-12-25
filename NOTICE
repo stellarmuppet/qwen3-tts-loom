@@ -1,0 +1,35 @@
+# Attribution and provenance
+
+This repository is an independently owned Loom model package scaffold for the
+Qwen3-TTS-12Hz family, pinned at the following Hugging Face revisions:
+
+- `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` @
+  `0c0e3051f131929182e2c023b9537f8b1c68adfe`
+- `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` @
+  `5ecdb67327fd37bb2e042aab12ff7391903235d3`
+- `Qwen/Qwen3-TTS-12Hz-1.7B-Base` @
+  `fd4b254389122332181a7c3db7f27e918eec64e3`
+- `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` @
+  `85e237c12c027371202489a0ec509ded67b5e4b5`
+- `Qwen/Qwen3-TTS-12Hz-0.6B-Base` @
+  `5d83992436eae1d760afd27aff78a71d676296fc`
+- `Qwen/Qwen3-TTS-Tokenizer-12Hz` @
+  `7dd38ad4e9bad454aae9cd937d0cd577604fe229`
+
+The model weights are not part of this repository. They are distributed by
+the Qwen team under Apache-2.0:
+
+- https://github.com/QwenLM/Qwen3-TTS
+- https://huggingface.co/collections/Qwen/qwen3-tts
+- Qwen3-TTS Technical Report (arXiv 2601.15621)
+
+Reference semantics are to be verified by the porting agent against the
+publisher's `QwenLM/Qwen3-TTS` / `qwen-tts` implementation and HF model cards.
+
+The package targets the Loom speech service ABI 2 from `ROCm/hrx-system` at
+`ca2bea57ff`, plus the C++ frontend facade commit `ad1e21cf40` on
+`stellarmuppet/hrx-system` branch `main` (proposed upstream as draft PR
+[ROCm/hrx-system#4256](https://github.com/ROCm/hrx-system/pull/4256), tracked
+in [ROCm/hrx-system#4255](https://github.com/ROCm/hrx-system/issues/4255)).
+New files in this repository are published under Apache-2.0; adapted files
+from other packages keep their original headers.
