@@ -281,11 +281,12 @@ statistics are F32; no quantization was introduced.
 
 ## Validation record (2026-12-25)
 
-Package commit `b704c36` (implementation + validation tooling), `714ccc1`
+Package commits `b704c36` (implementation + validation tooling), `714ccc1`
 (isolated kernel benchmarks/docs), `0efa43b` (optimization pass 1 compact
-decoder), and the optimization pass 2 common-fusions commit; checkpoint
-revisions and archive paths are in the Checkpoint identity section above. All
-validation ran on the workspace host (AMD Ryzen Threadripper 3970X,
+decoder), `388daec` (pass 2 common fusions), and the optimization pass 3
+kernel-tiling commit; checkpoint revisions and archive paths are in the
+Checkpoint identity section above. All validation ran on the workspace host
+(AMD Ryzen Threadripper 3970X,
 128 GiB RAM; Radeon PRO W7900 GPU 1 `0000:4c:00.0` under 204 W cap; GPU 1
 exclusive `gpu-lock` for GPU runs; CPU-only work outside the lock). GPU lock
 runs were recorded with owner `tts-port1`, bead `sw-tts-nlt.1`; `gpu-lock
@@ -365,8 +366,8 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   --device=amdgpu://1 --measure=dispatch_complete --batch-size=32
   --max-batches=50 --output=scratch/bench_kernels.json` imports
   `program/model/commands.cxx`, appends `test/loom/bench_kernels.loom`, and
-  runs 13 production-shape checks: **13/13 state=ok, correctness passed**, 0
-  warnings, 0 allocation spills/reloads, `scratch/bench_kernels_opt2.json`.
+  runs 16 production-shape checks: **16/16 state=ok, correctness passed**, 0
+  warnings, 0 allocation spills/reloads, `scratch/bench_kernels_opt3_e.json`.
   Talker shapes use the 768-token prompt cap (`[768, *]` BF16) or single-token
   generation; pre-transformer codec shapes use the full 88-frame window;
   compact decoder shapes use the post-pass-1 compact window of 26 frames
@@ -375,25 +376,28 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
 
   | kernel | shape / workload | p50 µs | p90 µs | VGPR | SGPR | occupancy | code B |
   | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-  | `qwen_tts_dec_rmsnorm` | 768 tokens x 2048 | 7.8 | 10.8 | 39 | 28 | 100% | 1904 |
-  | `qwen_tts_lin_q` | 768 x 2048->2048 | 375.6 | 379.9 | 72 | 34 | 75% | 5112 |
-  | `qwen_tts_lin_gate` | 768 x 2048->6144 | 812.5 | 838.1 | 72 | 36 | 75% | 5180 |
-  | `qwen_tts_lin_down` | 768 x 6144->2048 residual | 1133.6 | 1145.1 | 72 | 38 | 75% | 6628 |
-  | `qwen_tts_lin_codec_head` | 1 x 2048->3072 | 8.5 | 9.2 | 72 | 36 | 75% | 5180 |
-  | `tts_codec_q` | 88 x 512->1024 F32 | 77.8 | 78.4 | 16 | 16 | 100% | 404 |
-  | `tts_codec_swiglu` | 88 x 1024 F32 | 2.2 | 2.3 | 10 | 16 | 100% | 256 |
+  | `qwen_tts_dec_rmsnorm` | 768 tokens x 2048 | 8.0 | 10.5 | 39 | 28 | 100% | 1904 |
+  | `qwen_tts_lin_q` | 768 x 2048->2048 | 373.3 | 377.0 | 72 | 34 | 75% | 5112 |
+  | `qwen_tts_lin_gate` | 768 x 2048->6144 | 834.8 | 843.1 | 72 | 36 | 75% | 5180 |
+  | `qwen_tts_lin_down` | 768 x 6144->2048 residual | 1140.2 | 1162.9 | 72 | 38 | 75% | 6628 |
+  | `qwen_tts_lin_codec_head` | 1 x 2048->3072 | 8.6 | 9.9 | 72 | 36 | 75% | 5180 |
+  | `tts_codec_q` | 88 x 512->1024 F32 tiled4 | 27.7 | 28.5 | 40 | 26 | 100% | 1112 |
+  | `tts_codec_swiglu` | 88 x 1024 F32 | 2.3 | 2.4 | 10 | 16 | 100% | 256 |
   | `tts_codec_layernorm` | 104 x 1024 F32 (compact 26x4) | 14.6 | 14.7 | 9 | 16 | 100% | 476 |
-  | `tts_codec_in_proj` | 88 x 1024->512 F32 | 77.7 | 78.4 | 16 | 18 | 100% | 416 |
-  | `tts_codec_b1_r_d1_c1_snake` | 832 x 768 conv7+Snake F32 | 23695.2 | 23909.9 | 10 | 26 | 100% | 716 |
-  | `tts_codec_b1_r_c2_add` | 832 x 768 conv1+resadd F32 | 1161.6 | 1166.3 | 7 | 18 | 100% | 320 |
-  | `tts_codec_b2_r_d1_c1_snake` | 4160 x 384 conv7+Snake F32 | 27914.2 | 28089.3 | 10 | 26 | 100% | 716 |
-  | `qwen_tts_lin_talker_gateup` | 1 x 2048->2x6144 BF16 fused | 27.7 | 29.0 | 27 | 24 | 100% | 1124 |
+  | `tts_codec_in_proj` | 88 x 1024->512 F32 tiled4 | 26.3 | 27.4 | 40 | 28 | 100% | 1092 |
+  | `tts_codec_b1_r_d1_c1_snake` | 832 x 768 conv7+Snake F32 tiled | 3293.7 | 3314.0 | 20 | 38 | 43% | 2312 |
+  | `tts_codec_b1_r_c2_add` | 832 x 768 conv1+resadd F32 tiled | 984.5 | 992.3 | 20 | 28 | 68% | 1232 |
+  | `tts_codec_b2_r_d1_c1_snake` | 4160 x 384 conv7+Snake F32 tiled | 3610.2 | 3619.7 | 20 | 38 | 43% | 2312 |
+  | `qwen_tts_lin_talker_gateup` | 1 x 2048->2x6144 BF16 fused | 27.2 | 28.6 | 27 | 24 | 100% | 1124 |
+  | `tts_codec_cn_pw1` | 104 x 1024->4096 F32 tiled4 | 320.2 | 352.2 | 44 | 28 | 100% | 2008 |
+  | `tts_codec_cn_pw2_add` | 104 x 4096->1024 add F32 tiled4 | 259.8 | 285.4 | 40 | 32 | 100% | 1300 |
+  | `tts_codec_b4_r_c2_add` | 49920 x 96 conv1+resadd F32 tiled | 964.1 | 982.0 | 20 | 28 | 68% | 1184 |
 
-  These are isolated dispatch timings, not end-to-end serving numbers; they
-  show the talker projections are BF16-dominated / launch-light while the F32
-  codec conv7 kernels dominate decoder compute (~24–28 ms per production
-  compact-window conv7 dispatch at ~0.3 TFLOP/s effective), pointing directly
-  at kernel tiling/coalescing in `sw-tts-nlt.2.3`.
+  These are isolated dispatch timings, not end-to-end serving numbers. The
+  tiled F32 kernels gave 2.8–7.7x isolated speedups (bit-exact PCM); talker
+  BF16 projections remain launch-light. Conv7 tiled occupancy is LDS-limited
+  at 43% (4.4 KB LDS/workgroup); further second-pass tuning (larger/adaptive
+  tiles or register blocking) is optional follow-up after this first pass.
 - **Kernel unit tests:** `test/run_loom_unit.py` runs 4 cases in
   `test/loom/kernels_test.loom` (BF16 linear plain/residual, guard-row linear,
   guard-row RMSNorm against PyTorch BF16/F32 references) on `x86:avx2 task`
@@ -461,6 +465,12 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   boundary `--long` PASS (near-cap 40.0 s, disconnect/recovery); isolated
   benchmark 13/13 PASS; V3 re-run below; CPU compile/unit pass (4/4) and
   bit-exact CPU runtime spot checks (<5% noise vs pass 1, see V5).
+- **Optimization pass 3 re-validation (`sw-tts-nlt.2.3`):** compile reports
+  **325/325 PASS** both targets (159 roots; tiled kernel bodies compile 0
+  warnings/errors); unit tests CPU 4/4 + GPU 4/4, GPU `--sanitizer=access`
+  4/4; GPU smoke all three variants and CustomVoice boundary `--long` PASS;
+  isolated benchmark 16/16 PASS; V3 re-run below; CPU compile/unit pass and
+  bit-exact CPU spot check below.
 
 ### V3 — ASR loop-back
 
@@ -533,6 +543,11 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   `quip_08` and `zh_02` are also bit-exact vs the baseline CPU WAVs.
 - **Optimization pass 2 re-run (`scratch/asr-opt2/asr_opt2.json`, tag `opt2`):**
   full 28-case GPU ASR loop-back after the fusion pass again produces
+  **28/28 bit-exact identical PCM WAVs** and identical gates: clean WER
+  0.0000, stressed 0.0106, Chinese CER 0.0000, review set 0.2281, all 0.0431;
+  zero empty transcripts, zero repeat loops, zero truncation failures.
+- **Optimization pass 3 re-run (`scratch/asr-opt3/asr_opt3.json`, tag `opt3`):**
+  full 28-case GPU ASR loop-back after the kernel tune-up again produces
   **28/28 bit-exact identical PCM WAVs** and identical gates: clean WER
   0.0000, stressed 0.0106, Chinese CER 0.0000, review set 0.2281, all 0.0431;
   zero empty transcripts, zero repeat loops, zero truncation failures.
@@ -685,6 +700,41 @@ same server/card/params (`scratch/bench_gpu_opt2_sm.json`,
   **4,289,605,632 B (~4.0 GiB)** for CustomVoice 1.7B; card weights are
   ~4.52 GB on disk (`weights_bytes` in `model.json`).
 
+#### Optimization pass 3 — kernel tiling/vectorization (`sw-tts-nlt.2.3`)
+
+Re-measured 2026-12-25 on idle W7900 GPU 1 under `gpu-lock` (owner
+`tts-port1`, bead `sw-tts-nlt.2.3`, mode benchmark, 204 W cap, concurrency 1);
+same server/card/params (`scratch/bench_gpu_opt3_sm.json`,
+`scratch/bench_gpu_opt3_long.json`):
+
+| Case (CustomVoice, seed 0) | Audio | Cold TTFA | Warm TTFA p50 / p95 | Cold total | Warm total p50 | Warm RTF p50 | HTTP chunks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| short | 5.28 s | 279.0 ms | 288.7 / 289.5 ms | 2.75 s | 2.77 s | **0.525** | 5 |
+| medium | 8.08 s | 291.1 ms | 290.9 / 292.1 ms | 4.28 s | 4.28 s | **0.529** | 7 |
+| long | 21.92 s | 294.7 ms | 298.5 / 298.5 ms | 12.07 s | 12.07 s | **0.551** | 18 |
+
+- Wall-time speedups vs pass 2: short 1.47x, medium 1.49x, long 1.49x
+  (cumulative vs baseline: 2.63x / 3.38x / 4.34x). RTF drops from
+  0.772/0.786/0.819 to **0.525/0.529/0.551**; bit-exact PCM preserved.
+- TTFA improved ~70–74 ms (warm p50 361.9→288.7 ms short, 364.9→290.9 ms
+  medium, 372.5→298.5 ms long; cold 279.0/291.1/294.7 ms) because the first
+  8-frame decode window now uses the tiled conv/linear kernels; well below
+  the ≤500 ms p50 budget.
+- Isolated production-shape kernel speedups (all bit-exact, 16/16 bench
+  checks pass): `conv7+Snake` b1 23.70→3.29 ms (7.2x), b2 27.91→3.61 ms
+  (7.7x), `conv1+resadd` b1 1.16→0.98 ms / b4 1.16→0.96 ms, ConvNeXt
+  `pw1` 0.936→0.320 ms (2.9x), `pw2_add` 0.802→0.260 ms (3.1x), codec `q`
+  0.0777→0.0277 ms (2.8x), `in_proj` 0.0777→0.0263 ms (3.0x). Conv7 tiled
+  kernels are LDS-occupancy limited at 43% (4.4 KB/workgroup); further
+  adaptive tile/register-blocking tuning is optional second-pass work.
+- Validation: 28/28 V3 WAVs bit-exact and same gates; compile 325/325 PASS;
+  unit CPU/GPU 4/4 + GPU access sanitizer 4/4; GPU smoke all variants +
+  custom boundary `--long` PASS; isolated bench 16/16 PASS; pooled memory
+  unchanged at **4,289,605,632 B**. CPU spot check after pass 3 (`x86:avx2
+  task`, fixed pool): `quip_08` bit-exact 59.27 s/3.92 s (RTF 15.12);
+  `zh_02` bit-exact 55.07 s/3.52 s (RTF 15.65), within noise of pass 2
+  (the tiled path is gated on wave32 lanes; CPU keeps the scalar fallback).
+
 ## Remaining limits and follow-ups
 
 - **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript
@@ -712,10 +762,11 @@ same server/card/params (`scratch/bench_gpu_opt2_sm.json`,
 - **Codec parity** is 76.01 dB SNR / 0.999999988 correlation against the
   native F32 reference decoder (log-mel L1 0.00434), not sample-exact;
   improving decoder accumulation/FFT order would be optional optimization,
-  not a correctness gate. Fused decoder epilogues and sibling projections
-  preserve bit-exact PCM; scalar F32 conv7 kernels remain the main serving
-  bottleneck (`sw-tts-nlt.2.3`), with aggressive full-layer/model fusion
-  deferred pending ROI. The oracle's BF16 wrapper path reports 33.27 dB
+  not a correctness gate. Fused epilogues, sibling projections, and tiled F32
+  conv/linear kernels preserve bit-exact PCM; further kernel gains (adaptive
+  time tiles/register blocking for conv7 at 43% LDS-limited occupancy,
+  single-token BF16 GEMV) and aggressive full-layer/model fusion remain
+  optional second-pass/ROI follow-ups. The oracle's BF16 wrapper path reports 33.27 dB
   because it casts the codec weights to BF16; the port preserves the F32
   speech-tokenizer checkpoint precision.
 - **Kokoro-82M** light fallback remains a separate follow-up bead; not

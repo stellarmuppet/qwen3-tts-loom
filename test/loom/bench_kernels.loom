@@ -148,6 +148,39 @@ check.case public @bench_talker_gateup {
   check.return
 }
 
+check.case public @bench_cn_pw1 {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<104x1024xf32>
+  %weight = check.generate.fill value(0.01) : tensor<4096x1024xf32>
+  %bias = check.generate.fill value(0.0) : tensor<4096xf32>
+  %output = check.generate.fill value(0.0) : tensor<104x4096xf32>
+  kernel.launch @tts_codec_cn_pw1(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<104x1024xf32>, tensor<4096x1024xf32>, tensor<4096xf32>, tensor<104x4096xf32>)
+  check.return
+}
+
+check.case public @bench_cn_pw2_add {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<104x4096xf32>
+  %weight = check.generate.fill value(0.01) : tensor<1024x4096xf32>
+  %bias = check.generate.fill value(0.0) : tensor<1024xf32>
+  %residual = check.generate.fill value(0.1) : tensor<104x1024xf32>
+  %gamma = check.generate.fill value(1.0) : tensor<1024xf32>
+  %output = check.generate.fill value(0.0) : tensor<104x1024xf32>
+  kernel.launch @tts_codec_cn_pw2_add(%work, %input, %weight, %bias, %residual, %gamma, %output) : (tensor<16xi32>, tensor<104x4096xf32>, tensor<1024x4096xf32>, tensor<1024xf32>, tensor<104x1024xf32>, tensor<1024xf32>, tensor<104x1024xf32>)
+  check.return
+}
+
+check.case public @bench_conv_add_b4 {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<49920x96xf32>
+  %weight = check.generate.fill value(0.01) : tensor<96x96x1xf32>
+  %bias = check.generate.fill value(0.0) : tensor<96xf32>
+  %residual = check.generate.fill value(0.1) : tensor<49920x96xf32>
+  %output = check.generate.fill value(0.0) : tensor<49920x96xf32>
+  kernel.launch @tts_codec_b4_r_c2_add(%work, %input, %weight, %bias, %residual, %output) : (tensor<16xi32>, tensor<49920x96xf32>, tensor<96x96x1xf32>, tensor<96xf32>, tensor<49920x96xf32>, tensor<49920x96xf32>)
+  check.return
+}
+
 check.benchmark<@bench_dec_rmsnorm> @dec_rmsnorm_768
 check.benchmark<@bench_lin_q> @lin_q_768
 check.benchmark<@bench_lin_gate> @lin_gate_768
@@ -161,3 +194,6 @@ check.benchmark<@bench_conv_snake_b1_d1> @conv_snake_b1_d1
 check.benchmark<@bench_conv_add_b1> @conv_add_b1
 check.benchmark<@bench_conv_snake_b2_d1> @conv_snake_b2_d1
 check.benchmark<@bench_talker_gateup> @talker_gateup_1
+check.benchmark<@bench_cn_pw1> @cn_pw1_104
+check.benchmark<@bench_cn_pw2_add> @cn_pw2_add_104
+check.benchmark<@bench_conv_add_b4> @conv_add_b4
